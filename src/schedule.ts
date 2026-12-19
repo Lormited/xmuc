@@ -295,7 +295,7 @@ export function schoolScheduleView(data: Pick<LearningSnapshot, 'courses' | 'sch
   const byCourse = new Map(lntCourses);
   const bySession = new Map<string, Course>();
   const sessionsByWeek = new Map<number, Session[]>();
-  const sessions: Session[] = [];
+  let sessionIndex = 0;
   let periodCount = defaultPeriods.length;
   for (const { row, weeks, rooms, teachers } of groups.values()) {
     const id = courseId(row);
@@ -303,9 +303,8 @@ export function schoolScheduleView(data: Pick<LearningSnapshot, 'courses' | 'sch
     const group = schedule?.qqGroups?.[row.BJDM];
     const course = { id, title: row.KCMC, teacher: [...teachers].join('、'), room: [...rooms].join('、'), color, tint,
       ...(typeof group === 'string' ? { qqGroup: group } : {}) };
-    const session = { id: row.WID + ':' + sessions.length, courseId: id, ...lessonSlot(row),
-      room: course.room, teacher: course.teacher, planId: row.JCFADM, weeks: row.ZCMC };
-    sessions.push(session);
+    const session = { id: row.WID + ':' + sessionIndex++, courseId: id, ...lessonSlot(row),
+      room: course.room, teacher: course.teacher, weeks: row.ZCMC };
     bySession.set(session.id, course);
     if (arrangements.get(id)![0] === row) byCourse.set(id, course);
     periodCount = Math.max(periodCount, row.JSJCDM);
@@ -316,7 +315,7 @@ export function schoolScheduleView(data: Pick<LearningSnapshot, 'courses' | 'sch
   }
   const periods = Array.from({ length: periodCount }, (_, index) => defaultPeriods[index] ?? ['', '']);
   return {
-    sessions, periods,
+    periods,
     name, currentWeek: weekFor(now), weekFor, minWeek: schedule?.weeks[0] ?? 1, weeks: schedule?.weeks.at(-1) ?? 1,
     sessionsForWeek(week: number): Session[] { return sessionsByWeek.get(week)?.slice() ?? []; },
     courseArrangements: (id: string) => courseArrangements(arrangements.get(id) ?? [], weeksByExpression),

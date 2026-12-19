@@ -4,6 +4,7 @@ import { todayAttendanceStatuses, createLearning, defaultSettings, historyView }
 import { historyLabel, todayAttendanceLabel, historyOnDay } from '../src/learning-model.ts';
 import { currentCourseIndex, schoolScheduleView, schoolWeekday } from '../src/schedule.ts';
 import { configureRuntimeLogger } from '../src/runtime-logger.ts';
+import { examTermCode } from '../src/exams.ts';
 
 const course = { id: 3, course_code: '001-A', name: '学校课程', semester_id: 9 };
 const otherCourse = { ...course, id: 4, name: '另一课程' };
@@ -18,8 +19,11 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 test('ordinary refresh reads each scheduled course once and replaces only its current-day records', async () => {
   const date = new Date('2026-11-10T12:00:00+08:00'), timestamp = date.getTime();
   const row = { ...scheduleRow, KSSJ: '08:00', JSSJ: '08:45' };
+  const today = { rollcall_id: 22, rollcall_time: '2026-11-10T08:15:00+08:00',
+    status: 'on_call_arrive_late', student_status_detail: '晚到', type: 'qr_rollcall' };
   const history = [
-    { ...record, course_id: 3, course_name: course.name, rollcall_id: 20, rollcall_time: '2026-11-10T08:08:00+08:00' },
+    { student_rollcall_id: 222, title: '课堂签到', student_status: 'on_call',
+      ...today, course_id: 3, course_name: course.name },
     { ...record, course_id: 3, course_name: course.name },
     { ...record, course_id: 4, course_name: otherCourse.name, rollcall_id: 21, rollcall_time: '2026-11-10T09:00:00+08:00' },
   ];
@@ -30,16 +34,35 @@ test('ordinary refresh reads each scheduled course once and replaces only its cu
     if (action === 'courses') return { courses: [course, { ...otherCourse, course_code: '002-A' }] };
     if (action === 'history') {
       f.calls.push([action, params]);
-      return { rollcalls: [{ ...record, rollcall_id: 22, rollcall_time: '2026-11-10T08:15:00+08:00' }, { ...record, rollcall_id: 23 }] };
+      return { rollcalls: [today, { ...record, rollcall_id: 23 }] };
     }
     return read(action, params);
   };
   const learning = createLearning(f.device, () => timestamp);
   await learning.restore();
+  const display = snapshot => {
+    const timetable = schoolScheduleView(snapshot, date);
+    const sessions = timetable.sessionsForWeek(timetable.currentWeek);
+    return {
+      history: snapshot.history.map(historyView),
+      labels: [...todayAttendanceStatuses(sessions, snapshot.history, snapshot.rollcalls, date, snapshot.rollcallsAt).values()]
+        .map(status => todayAttendanceLabel[status]),
+    };
+  };
+  const before = display(learning.getSnapshot());
+  assert.deepEqual(before.history.map(({ id, status }) => [id, historyLabel(status)]),
+    [['4:21', '已签到'], ['3:22', '迟到'], ['3:11', '已签到']]);
+  assert.deepEqual(before.labels, ['已签到']);
   assert.equal(await learning.refresh(), true);
   assert.deepEqual(f.calls.filter(([action]) => action === 'history'), [['history', { courseId: 3 }]]);
   assert.deepEqual(learning.getSnapshot().history.map(item => item.rollcall_id), [21, 22, 11]);
   assert.deepEqual(JSON.parse(f.stored()).history, learning.getSnapshot().history);
+  assert.ok(JSON.parse(f.stored()).history.every(item =>
+    !('student_rollcall_id' in item || 'student_status' in item || 'title' in item)));
+  assert.deepEqual(display(learning.getSnapshot()), before);
+  const reopened = fixture(f.stored()).learning;
+  await reopened.restore();
+  assert.deepEqual(display(reopened.getSnapshot()), before);
   const previous = f.stored(), snapshot = learning.getSnapshot(), successfulRead = f.device.read;
   f.device.read = (action, params) => action === 'history' ? Promise.reject(Error('NETWORK')) : successfulRead(action, params);
   assert.equal(await learning.refresh(), false);
@@ -196,14 +219,16 @@ function fixture(raw = JSON.stringify(saved), account = JSON.parse(raw)?.account
   const calls = [];
   const sessions = { lnt: { system: 'lnt' }, jw: { system: 'jw' } };
   let loginAccount = saved.account, stagedAccount = null;
+  const examCaches = new Map();
   let settings = { ...defaultSettings(), refreshSchedule: JSON.parse(raw)?.refreshSchedule ?? false };
   const snapshot = () => ({ learning: JSON.parse(raw), account, selected: account ?? JSON.parse(raw)?.account ?? null,
-    accounts: account ? [account] : [], settings });
+    accounts: account ? [account] : [], settings, exams: examCaches.get(account?.lntId) ?? null });
   const device = {
     load: async () => snapshot(),
-    save: async value => {
+    save: async (value, exams) => {
       assert.equal(value.account.lntId, (stagedAccount ?? account).lntId);
       raw = JSON.stringify({ ...value, refreshSchedule: settings.refreshSchedule });
+      if (exams !== undefined) examCaches.set(value.account.lntId, exams);
       if (stagedAccount) { account = stagedAccount; stagedAccount = null; }
     },
     clear: async () => { raw = null; account = null; },
@@ -219,7 +244,7 @@ function fixture(raw = JSON.stringify(saved), account = JSON.parse(raw)?.account
       stagedAccount = loginAccount;
       const previous = JSON.parse(raw);
       const learning = previous?.account?.lntId === stagedAccount.lntId ? previous : null;
-      return { learning, account: stagedAccount, accounts: account ? [account] : [], settings };
+      return { learning, account: stagedAccount, accounts: account ? [account] : [], settings, exams: examCaches.get(stagedAccount.lntId) ?? null };
     },
     discardLogin: async () => {
       assert.ok(stagedAccount);
@@ -233,6 +258,11 @@ function fixture(raw = JSON.stringify(saved), account = JSON.parse(raw)?.account
         lntTerms: { semesters: [{ id: 9, name: 'LNT 秋季', is_active: true }] },
         jwTerms: { code: '0', datas: { kfdxnxqcx: { rows: [{ XNXQDM: '20261', XNXQDM_DISPLAY: '秋季学期' }] } } }, jwWeek: { success: true, currentZc: 8, zcList: [{ ZC: 8 }] },
         jwSchedule: { success: true, pkjgList: [scheduleRow] }, jwClass: { success: true, data: [] } }[action];
+    },
+    readExams: async (_account, term) => ({ term: examTermCode(term), rows: [] }),
+    saveExams: async (owner, exams) => {
+      assert.equal(owner.lntId, account.lntId);
+      examCaches.set(owner.lntId, exams);
     },
   };
   return { device, calls, loginAs: next => { loginAccount = next; }, stored: () => raw, learning: createLearning(device, () => 2000) };
@@ -277,8 +307,7 @@ test('history display uses UTC+8 dates and times and keeps actual-instant sortin
   const history = cases.map(([rollcall_time], index) => ({ ...record, course_id: 3, course_name: '学校课程', rollcall_id: index + 1, rollcall_time }));
   const items = history.map(historyView);
   assert.deepEqual(items.map(item => [item.date, item.time]), cases.map(([, date, time]) => [date, time]));
-  assert.equal(items[0].at, 1794187020000);
-  assert.equal(items[1].at, items[2].at); assert.equal(items[1].at, items[3].at);
+  assert.ok(items.every(item => !('at' in item)));
   const f = fixture(JSON.stringify({ ...saved, history, historyAt: 1000 }));
   await f.learning.restore();
   assert.deepEqual(f.learning.getSnapshot().history.map(item => historyView(item).id), ['3:8', '3:1', '3:2', '3:3', '3:4', '3:5', '3:6', '3:7']);
@@ -441,8 +470,8 @@ test('history reads the current courses with the bound account id, merges by tim
   const raw = f.stored(), views = snapshot.history.map(historyView);
   assert.deepEqual(views.map(item => [item.date, item.time]), [['2026-11-08', '09:00'], ['2026-11-08', '08:00']]);
   assert.deepEqual(snapshot.history.map(historyView), views);
-  assert.deepEqual(JSON.parse(raw).history.map(item => [item.rollcall_time, item.title]), [
-    ['2026-11-08T01:00:00Z', '课堂签到'], ['2026-11-08T08:00:00+08:00', '课堂签到'],
+  assert.deepEqual(JSON.parse(raw).history.map(item => item.rollcall_time), [
+    '2026-11-08T01:00:00Z', '2026-11-08T08:00:00+08:00',
   ]);
   assert.equal(f.stored(), raw, 'display never rewrites the saved school fields');
   const reopened = fixture(raw); await reopened.learning.restore();

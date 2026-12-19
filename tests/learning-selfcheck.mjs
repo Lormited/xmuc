@@ -3,11 +3,12 @@ import { test } from 'node:test';
 import { createLearning, defaultSettings, homeworkText, todoDetail, todoView } from '../src/learning.ts';
 import { numberReceipt, rollcallsFrom } from '../src/attendance.ts';
 import { schoolScheduleView } from '../src/schedule.ts';
+import { examTermCode } from '../src/exams.ts';
 import { configureRuntimeLogger } from '../src/runtime-logger.ts';
 
 const credentials = { username: '001234', password: 'fixture-password' };
 const boundAccount = { lntId: 42, studentNumber: '001234', name: '测试同学' };
-const todo = { id: 7, course_id: 3, course_name: '测试课程', title: '学校待办', type: 'homework', end_time: '2026-11-10T12:00:00Z', is_locked: false };
+const todo = { id: 7, course_id: 3, course_name: '测试课程', title: '学校待办', type: 'homework', end_time: '2026-11-10T12:00:00Z' };
 const course = { id: 3, course_code: '001-A', name: '学校课程', semester_id: 9 };
 const terms = { code: 'fixture-status', datas: { kfdxnxqcx: { rows: [{ XNXQDM: '20261', XNXQDM_DISPLAY: '2026 秋季学期', XNXQYWMC: 'Fall' }] } } };
 const term = { id: 9, name: 'LNT 秋季' };
@@ -67,6 +68,11 @@ function fixture(raw = null, account = raw ? boundAccount : null) {
       return snapshot();
     },
     read: async action => { calls.push(action); return schoolData(action); },
+    readExams: async (_account, term) => ({ term: examTermCode(term), rows: [] }),
+    saveExams: async (owner, exams) => {
+      assert.equal(owner.lntId, selected.lntId);
+      entries.get(owner.lntId).exams = exams;
+    },
   };
   return { device, calls, loginAs: next => { loginAccount = next; }, stored: () => raw, learning: createLearning(device, () => 2000) };
 }
@@ -87,12 +93,17 @@ test('a failed poll save rejects without publishing and the next poll can save',
 });
 
 test('one refresh shares the detail of repeated homework and stores only learning fields', async () => {
-  const f = fixture(previous);
+  const detail = { description: '正文', uploads: [] };
+  const legacyTodo = { ...todo, is_locked: false };
+  const cached = { ...JSON.parse(previous), todos: [{ ...legacyTodo, detail }] };
+  const f = fixture(JSON.stringify(cached));
   await f.learning.restore();
+  const before = todoDetail(f.learning.getSnapshot(), 'homework:3:7', '42');
+  assert.deepEqual(before.detail, detail);
   const read = f.device.read;
   let details = 0;
   f.device.read = async (action, params) => {
-    if (action === 'todos') return { todo_list: [todo, { ...todo, routing: 'unused' }] };
+    if (action === 'todos') return { todo_list: [todo, { ...legacyTodo, routing: 'unused' }] };
     if (action === 'homework') {
       details++;
       return { ...todo, data: { description: '正文' }, uploads: [] };
@@ -101,8 +112,11 @@ test('one refresh shares the detail of repeated homework and stores only learnin
   };
   assert.equal(await f.learning.refresh(), true);
   assert.equal(details, 1);
-  const expected = { ...todo, detail: { description: '正文', uploads: [] } };
+  const expected = { ...todo, detail };
   assert.deepEqual(JSON.parse(f.stored()).todos, [expected, expected]);
+  const reopened = fixture(f.stored());
+  await reopened.learning.restore();
+  assert.deepEqual(todoDetail(reopened.learning.getSnapshot(), 'homework:3:7', '42'), before);
 });
 
 test('refresh overlaps homework and courses before reading activities or committing the batch', async () => {
@@ -519,7 +533,7 @@ test('login saves one account, preserves the school collection, and publishes on
   const { save, read } = f.device;
   f.device.read = async action => action === 'jwClass'
     ? (f.calls.push(action), { success: true, data: [] }) : read(action);
-  f.device.save = async value => { await gate.promise; await save(value); };
+  f.device.save = async (...args) => { await gate.promise; await save(...args); };
   const progress = [];
   f.learning.subscribe(() => {
     const { loginProgress } = f.learning.getSnapshot();
@@ -532,10 +546,16 @@ test('login saves one account, preserves the school collection, and publishes on
   assert.equal(f.learning.getSnapshot().authenticated, false);
   assert.equal(f.learning.getSnapshot().account, null);
   assert.equal(f.learning.getSnapshot().term, null);
+  assert.equal(f.learning.getSnapshot().exams, null);
   assert.deepEqual(f.learning.getSnapshot().courses, []);
   gate.resolve();
   assert.equal(await login, true);
+  const exams = { term: '2026-2027-1', rows: [] };
+  assert.deepEqual(f.learning.getSnapshot().exams, exams);
+  const reopened = createLearning(f.device);
   assert.deepEqual(f.calls, ['load', 'lnt', 'jw', 'bind', 'todos', 'lntTerms', 'rollcalls', 'homework', 'courses', 'history', 'jwTerms', 'jwWeek', 'jwSchedule', 'jwClass', 'save']);
+  await reopened.restore();
+  assert.deepEqual(reopened.getSnapshot().exams, exams);
   assert.equal(JSON.parse(f.stored()).account.studentNumber, '001234');
   assert.deepEqual(f.learning.getSnapshot().todos, [todoWithDetail]);
   assert.equal(f.learning.getSnapshot().todosAt, 2000);

@@ -52,7 +52,7 @@ const sessionCookies = [
   { name: 'KEYCLOAK_SESSION', value: 'web-identity', domain: 'c-identity.xmu.edu.cn', path: '/' },
   { name: 'JSESSIONID', value: 'cached-jw', domain: 'jw.xmu.edu.cn', path: '/' },
 ].map(cookie => ({ ...cookie, secure: true, httpOnly: true }));
-const todo = { id: 7, course_id: 3, course_name: '课程', title: '学校返回的作业', type: 'homework', end_time: null, is_locked: false };
+const todo = { id: 7, course_id: 3, course_name: '课程', title: '学校返回的作业', type: 'homework', end_time: null };
 const course = { id: 3, course_code: '001-A', name: '学校课程', semester_id: 9 };
 const learningFixture = (overrides = {}) => ({
   version: 1, account: recoveryAccount, todos: [todo], todosAt: 1000,
