@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { mock } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { Fragment, jsx, jsxs } from 'react/jsx-runtime';
@@ -256,14 +259,21 @@ try {
   const tick = async (ms = 0) => { mock.timers.tick(ms); await new Promise(resolve => setImmediate(resolve)); };
   const dev = updateView(undefined, 'dev');
   dev.provider(true); await tick();
+  dev.provider(false); await tick();
   dev.press(); await tick(500);
   assert.equal(dev.checks, 0);
+  assert.equal(dev.reads, 0);
   assert.deepEqual(dev.nativeToasts, []);
   assert.equal(dev.downloads, 0);
   const app = updateView();
   app.provider(false); await tick();
   assert.equal(app.checks, 0);
   assert.equal(app.reads, 1);
+  for (const automatic of [true, false, true, false]) {
+    app.provider(automatic); await tick();
+  }
+  assert.equal(app.reads, 1, 'the startup download scan does not repeat when the setting changes');
+  assert.equal(app.checks, 0, 'changing the setting does not start an online check');
   const settings = app.settings();
   settings.props.children[0].props.trailing.props.onValueChange(false);
   assert.deepEqual(app.automaticChanges, [false]);
@@ -427,4 +437,44 @@ try {
   data.autoCheckUpdates = true;
   assert.equal(layout.AppContent().props.automatic, true);
 }
-console.log('Version update self-check passed');
+{
+  const repo = new URL('../', import.meta.url);
+  const workflow = readFileSync(new URL('.github/workflows/android-release.yml', repo), 'utf8');
+  assert.equal((workflow.match(/gh api [^\r\n]+\/releases"/g) ?? []).length, 1,
+    'release validation traverses the Releases pages once');
+  assert.match(workflow, /--paginate --slurp \| node --experimental-strip-types \.github\/validate-release\.mjs/);
+
+  const tag = `v${packageVersion}`;
+  const record = (tag_name, { draft = false, prerelease = false } = {}) => ({ tag_name, draft, prerelease });
+  const temp = mkdtempSync(join(tmpdir(), 'xmuc-release-'));
+  const output = join(temp, 'env');
+  const validate = pages => spawnSync(process.execPath, ['--experimental-strip-types', '.github/validate-release.mjs'], {
+    cwd: repo, input: JSON.stringify(pages), encoding: 'utf8',
+    env: { ...process.env, XMUC_VARIANT: 'release', GITHUB_ENV: output },
+  });
+  try {
+    const accepted = validate([
+      [record('v2100.0.0', { draft: true }), record('v2100.0.0-beta', { prerelease: true })],
+      [record('v0.0.1')],
+    ]);
+    assert.equal(accepted.status, 0, accepted.error?.message ?? accepted.stderr);
+    assert.equal(readFileSync(output, 'utf8'), `RELEASE_TAG=${tag}\nRELEASE_VERSION_CODE=${releaseConfig.android.versionCode}\n`);
+    rmSync(output);
+
+    for (const flags of [{ draft: true }, { prerelease: true }, {}]) {
+      const rejected = validate([[record('v0.0.1')], [record(tag, flags)]]);
+      assert.equal(rejected.status, 1, rejected.error?.message ?? rejected.stderr);
+      assert.ok(rejected.stderr.includes(`Release tag already exists: ${tag}`));
+      assert.equal(existsSync(output), false);
+    }
+    for (const previous of ['legacy', 'v0.1.0-beta', 'v2100.0.0']) {
+      const rejected = validate([[record('v0.0.1')], [record(previous)]]);
+      assert.equal(rejected.status, 1, rejected.error?.message ?? rejected.stderr);
+      assert.ok(rejected.stderr.includes(`Version must increase from ${previous}`));
+      assert.equal(existsSync(output), false);
+    }
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+}
+console.log('Version update and release validation self-check passed');

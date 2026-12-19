@@ -46,11 +46,9 @@ export function VersionUpdateProvider({ automatic, children }: { automatic: bool
   }, (result, manual) => presses.report(singlePress => report(result, manual || singlePress)),
   manual => presses.report(singlePress => {
     if (manual || singlePress) showSystemToast('检查更新失败');
-  })));
+  }), async () => device?.currentDownload()));
   useEffect(() => {
     if (!formal || Platform.OS !== 'android' || !navigation?.key) return;
-    // Clean up already-installed APKs even when online automatic checks are disabled.
-    if (automatic === false) void device?.currentDownload().catch(() => {});
     void checks.startup(automatic);
   }, [automatic, checks, formal, navigation?.key]);
   useEffect(() => presses.cancel, [presses]);
