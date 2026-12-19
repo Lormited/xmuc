@@ -791,6 +791,37 @@ test('late reads and saves cannot undo current-account removal', async () => {
     assert.deepEqual(f.learning.getSnapshot().todos, []);
   }
 });
+
+test('removing another account preserves the current refresh and its saved result', async () => {
+  const f = fixture(previous), gate = deferred(), reading = deferred();
+  const other = { lntId: 43, studentNumber: '004343', name: '另一账号' };
+  await f.learning.restore();
+  f.loginAs(other);
+  assert.equal(await f.learning.login(credentials), true);
+  assert.equal(await f.learning.selectAccount(boundAccount.lntId), true);
+  assert.equal(await f.learning.refresh(), true);
+  f.calls.length = 0;
+  const read = f.device.read;
+  f.device.read = async (action, ...args) => {
+    if (action !== 'todos') return read(action, ...args);
+    f.calls.push(action);
+    reading.resolve();
+    await gate.promise;
+    return { todo_list: [] };
+  };
+
+  const refresh = f.learning.refresh();
+  await reading.promise;
+  try {
+    assert.equal(await f.learning.logout([other.lntId]), true);
+    assert.equal(f.learning.getSnapshot().refreshing, true);
+    assert.deepEqual(f.learning.getSnapshot().accounts, [boundAccount]);
+  } finally { gate.resolve(); }
+  assert.equal(await refresh, true);
+  assert.deepEqual(f.learning.getSnapshot().todos, []);
+  assert.deepEqual(JSON.parse(f.stored()).todos, []);
+  assert.equal(f.calls.filter(action => action === 'todos').length, 1);
+});
 test('failed account removal retains the account until cleanup is retried', async () => {
   const f = fixture(previous); await f.learning.restore();
   const clear = f.device.remove;

@@ -10,6 +10,11 @@ export const reminderChannels = {
 
 export type ReminderKind = keyof typeof reminderChannels;
 
+export function matchesReminderCleanup(target: number | null | number[], accountId: unknown) {
+  if (Array.isArray(target)) return typeof accountId === 'number' && target.includes(accountId);
+  return target === null || accountId !== target;
+}
+
 export async function prepareReminderChannel(api: Notifications, id: string, name: string, enabled: boolean, prompt: boolean) {
   if (!enabled) return false;
   await api.setNotificationChannelAsync(id, {
@@ -29,15 +34,15 @@ export function createScheduledReminderQueue(channelId: string) {
     pending = task.then(() => {}, () => {});
     return task;
   }
-  function settleAccount(accountId?: number | null) {
-    if (accountId === undefined || Platform.OS !== 'android') return pending;
+  function settleAccount(target?: number | null | number[]) {
+    if (target === undefined || Platform.OS !== 'android') return pending;
     return serialize(async () => {
       const api = await import('expo-notifications');
       for (const item of await api.getAllScheduledNotificationsAsync()) {
-        if (item.identifier.startsWith(channelId + ':') && (accountId === null || item.content.data?.accountId !== accountId)) await api.cancelScheduledNotificationAsync(item.identifier);
+        if (item.identifier.startsWith(channelId + ':') && matchesReminderCleanup(target, item.content.data?.accountId)) await api.cancelScheduledNotificationAsync(item.identifier);
       }
       for (const item of await api.getPresentedNotificationsAsync()) {
-        if (item.request.identifier.startsWith(channelId + ':') && (accountId === null || item.request.content.data?.accountId !== accountId)) await api.dismissNotificationAsync(item.request.identifier);
+        if (item.request.identifier.startsWith(channelId + ':') && matchesReminderCleanup(target, item.request.content.data?.accountId)) await api.dismissNotificationAsync(item.request.identifier);
       }
     });
   }

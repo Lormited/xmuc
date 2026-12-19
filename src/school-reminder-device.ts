@@ -9,7 +9,7 @@ import { schoolDevice } from './school-device';
 import { settleExamAccount, syncExamReminders as syncExams } from './exam-notifications';
 import { settleClassAccount, syncClassReminders as syncClasses } from './class-notifications';
 import { logRuntime } from './runtime-logger';
-import { prepareReminderChannel, reminderChannels, type ReminderKind } from './scheduled-reminder-queue';
+import { matchesReminderCleanup, prepareReminderChannel, reminderChannels, type ReminderKind } from './scheduled-reminder-queue';
 
 type JobData = { token: string };
 type NativeJob = {
@@ -160,10 +160,10 @@ export async function refreshAttendanceNotices() {
   }
 }
 
-async function settleReminderAccount(accountId?: number | null) {
+async function settleReminderAccount(target?: number | null | number[]) {
   if (Platform.OS !== 'android') return;
-  const attendance = accountId === undefined ? pending : serialize(() => dismissAttendanceNotices(id => id !== accountId));
-  const results = await Promise.allSettled([attendance, settleExamAccount(accountId), settleClassAccount(accountId)]);
+  const attendance = target === undefined ? pending : serialize(() => dismissAttendanceNotices(id => matchesReminderCleanup(target, id)));
+  const results = await Promise.allSettled([attendance, settleExamAccount(target), settleClassAccount(target)]);
   if (results.some(result => result.status === 'rejected')) throw Error('CLEANUP_FAILED');
 }
 
