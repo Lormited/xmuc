@@ -6,6 +6,11 @@ import { findElement } from './react-tree.mjs';
 import { loadInCurrentRealm } from './test-module.mjs';
 
 const signedOut = { account: null, selected: null, learning: null, accounts: [], settings: defaultSettings() };
+const signedOutDevice = {
+  load: async () => signedOut,
+  readExams: async () => assert.fail('No exam load without a 教务 calendar'),
+  saveExams: async () => assert.fail('No exam save without an authenticated account'),
+};
 
 function page(path, learning) {
   const routes = [];
@@ -52,7 +57,7 @@ function page(path, learning) {
 }
 
 test('新增账号打开独立登录页并保留切换账号页作为返回目标', async () => {
-  const learning = createLearning({ load: async () => signedOut });
+  const learning = createLearning(signedOutDevice);
   await learning.restore();
   const accounts = page('../app/accounts.tsx', learning);
   await accounts.button('新增账号').onPress();
@@ -60,7 +65,7 @@ test('新增账号打开独立登录页并保留切换账号页作为返回目�
 });
 
 test('未登录的学习数据入口打开同一登录页', async () => {
-  const learning = createLearning({ load: async () => signedOut });
+  const learning = createLearning(signedOutDevice);
   await learning.restore();
   const app = page('../app/login.tsx', learning);
   const gate = app.ui.ResourceBlock({ resource: 'lnt', emptyTitle: '暂无作业' });
@@ -71,7 +76,7 @@ test('未登录的学习数据入口打开同一登录页', async () => {
 });
 
 async function loginPage(device) {
-  const learning = createLearning({ load: async () => signedOut, ...device });
+  const learning = createLearning({ ...signedOutDevice, ...device });
   await learning.restore();
   return { ...page('../app/login.tsx', learning), learning };
 }
