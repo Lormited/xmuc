@@ -4,9 +4,12 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import React from 'react';
-import { transpileSource } from './test-module.mjs';
+import { loadInCurrentRealm, transpileSource } from './test-module.mjs';
 import { findElement } from './react-tree.mjs';
-import { configureRuntimeLogger, createRuntimeLogger, trackRuntime } from '../src/runtime-logger.ts';
+import { queryAttendanceCodeTest } from '../src/attendance-code.ts';
+import * as runtimeLogger from '../src/runtime-logger.ts';
+
+const { configureRuntimeLogger, createRuntimeLogger, trackRuntime } = runtimeLogger;
 
 test('only approved diagnostic values reach the store', () => {
   const records = [];
@@ -58,6 +61,51 @@ test('a tracked operation returns the original result or failure without leaking
     ]);
     assert.doesNotMatch(JSON.stringify(records), /private-/);
   } finally { configureRuntimeLogger(() => {}); }
+});
+
+test('attendance code query outcomes sent through the Android bridge are accepted by the native log', async () => {
+  const records = [];
+  const originalFetch = globalThis.fetch;
+  const native = { appendRuntimeLog: (...fields) => records.push(fields) };
+  try {
+    loadInCurrentRealm('../src/runtime-logs.ts', name => {
+      if (name === 'expo') return { requireOptionalNativeModule(moduleName) {
+        assert.equal(moduleName, 'SchoolReminderJob');
+        return native;
+      } };
+      if (name === 'react-native') return { Platform: { OS: 'android' } };
+      if (name === './runtime-logger') return runtimeLogger;
+      throw new Error('Unexpected module: ' + name);
+    });
+
+    globalThis.fetch = async () => Response.json({ code: '0421', account: 'private-account', cookie: 'private-cookie' });
+    assert.equal(await queryAttendanceCodeTest('private-record'), '0421');
+
+    globalThis.fetch = async () => new Response('private-response-body', { status: 503 });
+    await assert.rejects(queryAttendanceCodeTest('private-record'), { code: 'HTTP_ERROR', httpStatus: 503 });
+
+    globalThis.fetch = async () => { throw new Error('private-network-details'); };
+    await assert.rejects(queryAttendanceCodeTest('private-record'), { code: 'NETWORK', httpStatus: null });
+  } finally {
+    globalThis.fetch = originalFetch;
+    configureRuntimeLogger(() => {});
+  }
+
+  assert.deepEqual(records.map(([operation, result, duration, ...details]) => {
+    assert.ok(Number.isSafeInteger(duration) && duration >= 0);
+    return [operation, result, ...details];
+  }), [
+    ['attendance-code', 'success', 200, null],
+    ['attendance-code', 'failed', 503, null],
+    ['attendance-code', 'failed', null, null],
+  ]);
+  assert.doesNotMatch(JSON.stringify(records), /0421|private-/);
+
+  const source = readFileSync(new URL('../modules/school-reminder-job/android/src/main/java/expo/modules/schoolreminderjob/RuntimeLog.kt', import.meta.url), 'utf8');
+  const operations = source.match(/private val operations = setOf\(([^)]+)\)/)[1];
+  for (const operation of new Set(records.map(([operation]) => operation))) {
+    assert.ok(operations.includes('"' + operation + '"'), 'Android drops runtime log operation: ' + operation);
+  }
 });
 
 test('the runtime logs page reads on focus, refreshes, shares and clears via the native module', async () => {

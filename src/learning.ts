@@ -40,7 +40,7 @@ export function settingsFrom(value: unknown): GlobalSettings {
 }
 export type SchoolTodo = {
   id: number; course_id: number; course_name: string;
-  title: string; type: string; end_time: string | null; is_locked: boolean;
+  title: string; type: string; end_time: string | null;
   detail?: HomeworkDetail;
 };
 export type HomeworkUpload = { reference_id: number; name: string; size: number; type: string; allow_download: boolean; status: string };
@@ -50,8 +50,8 @@ export type SchoolCourse = {
   id: number; course_code: string; name: string; semester_id: number;
 };
 export type SchoolHistory = {
-  course_id: number; course_name: string; rollcall_id: number; student_rollcall_id?: number | null;
-  rollcall_time: string; title: string; student_status: string; status: string;
+  course_id: number; course_name: string; rollcall_id: number;
+  rollcall_time: string; status: string;
   student_status_detail: string | null; is_number?: boolean; is_radar?: boolean; type?: string;
 };
 type LearningData = {
@@ -96,8 +96,8 @@ export type SchoolDevice = {
   discardLogin(): ReturnType<SchoolDevice['load']>;
   clear(): Promise<void>;
   read(...args: [...SchoolRead, account: Account, signal?: AbortSignal, operation?: SchoolReadOperation]): Promise<unknown>;
-  readExams?(account: Account, jwTermCode: string, operation?: SchoolReadOperation): Promise<ExamCache>;
-  saveExams?(account: Account, exams: ExamCache): Promise<void>;
+  readExams(account: Account, jwTermCode: string, operation?: SchoolReadOperation): Promise<ExamCache>;
+  saveExams(account: Account, exams: ExamCache): Promise<void>;
   answerNumber(rollcallId: string, numberCode: string, account: Account): Promise<AttendanceReceipt>;
   submitLocation(rollcallId: string, position: Position, account: Account): Promise<AttendanceReceipt>;
   submitQr(rollcallId: string, data: unknown, account: Account): Promise<AttendanceReceipt>;
@@ -172,9 +172,9 @@ function historyStatus(status: string): HistoryItem['status'] {
 export function historyView(item: SchoolHistory): HistoryItem {
   const type = item.is_radar ? methodLabel.radar : item.is_number ? methodLabel.number : item.type === 'qr_rollcall' ? methodLabel.qr
     : item.type && item.type !== 'manual' ? item.type : '教师点名';
-  const at = Date.parse(item.rollcall_time), time = schoolClock(new Date(at)).toISOString();
+  const time = schoolClock(new Date(item.rollcall_time)).toISOString();
   return { id: item.course_id + ':' + item.rollcall_id, course: item.course_name, date: time.slice(0, 10),
-    time: time.slice(11, 16), at,
+    time: time.slice(11, 16),
     type, status: historyStatus(item.status), detail: item.student_status_detail };
 }
 export function todayAttendanceStatuses(sessions: Session[], history: SchoolHistory[], rollcalls: Rollcall[], date: Date, rollcallsAt: number | null) {
@@ -271,12 +271,11 @@ function todosFrom(list: unknown, cached = false): SchoolTodo[] {
   if (!Array.isArray(list)) throw Error('INVALID_TODOS');
   return list.map(row => {
     if (!row) throw Error('INVALID_TODOS');
-    const { id, course_id, course_name, title, type, end_time, is_locked } = row;
+    const { id, course_id, course_name, title, type, end_time } = row;
     if (!Number.isSafeInteger(id) || !Number.isSafeInteger(course_id)
       || typeof course_name !== 'string' || typeof title !== 'string' || typeof type !== 'string'
-      || !(end_time == null || typeof end_time === 'string' && /(?:Z|[+-]\d{2}:\d{2})$/.test(end_time) && Number.isFinite(Date.parse(end_time)))
-      || typeof is_locked !== 'boolean') throw Error('INVALID_TODOS');
-    const item: SchoolTodo = { id, course_id, course_name, title, type, end_time, is_locked };
+      || !(end_time == null || typeof end_time === 'string' && /(?:Z|[+-]\d{2}:\d{2})$/.test(end_time) && Number.isFinite(Date.parse(end_time)))) throw Error('INVALID_TODOS');
+    const item: SchoolTodo = { id, course_id, course_name, title, type, end_time };
     if (cached && type === 'homework' && row.detail !== undefined) {
       try { item.detail = homeworkDetailFrom(row.detail); } catch {}
     }
@@ -309,18 +308,16 @@ function coursesFrom(list: unknown, term: SchoolTerm): SchoolCourse[] {
 }
 function historyRecord(item: SchoolHistory, course: SchoolCourse, day?: string) {
   if (!(item && Number.isSafeInteger(item.rollcall_id)
-    && (item.student_rollcall_id == null || Number.isSafeInteger(item.student_rollcall_id))
     && typeof item.rollcall_time === 'string' && /(?:Z|[+-]\d{2}:\d{2})$/.test(item.rollcall_time) && Number.isFinite(Date.parse(item.rollcall_time))
-    && typeof item.title === 'string' && typeof item.student_status === 'string' && typeof item.status === 'string'
+    && typeof item.status === 'string'
     && (item.student_status_detail == null || typeof item.student_status_detail === 'string')
     && (item.is_number === undefined || typeof item.is_number === 'boolean') && (item.is_radar === undefined || typeof item.is_radar === 'boolean')
     && (item.type === undefined || typeof item.type === 'string'))) throw Error('INVALID_HISTORY');
   if (day !== undefined && historyDate(new Date(item.rollcall_time)) !== day) return;
-  const { rollcall_id, rollcall_time, title, student_status, status, student_status_detail,
-    student_rollcall_id, is_number, is_radar, type } = item;
-  return { course_id: course.id, course_name: course.name, rollcall_id, rollcall_time, title, student_status, status,
+  const { rollcall_id, rollcall_time, status, student_status_detail, is_number, is_radar, type } = item;
+  return { course_id: course.id, course_name: course.name, rollcall_id, rollcall_time, status,
     student_status_detail: student_status_detail ?? null,
-    ...(student_rollcall_id !== undefined && { student_rollcall_id }), ...(is_number !== undefined && { is_number }),
+    ...(is_number !== undefined && { is_number }),
     ...(is_radar !== undefined && { is_radar }), ...(type !== undefined && { type }) };
 }
 function historyFrom(value: unknown, course: SchoolCourse, day?: string): SchoolHistory[] {
@@ -770,11 +767,11 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
           : includeSchedule ? refreshAcademicCalendar(account, base.schedule, readOperations.jw) : undefined;
         const [schedule, exams] = await Promise.all([
           calendar ? resource('schedule', async () => readSchedule({ read }, account, await calendar)) : undefined,
-          calendar && sessions.jw && device.readExams
+          calendar && sessions.jw
             ? resource('exams', async () => {
               const { jwTermCode } = await calendar;
               if (stoppedSystems.has('jw')) throw skippedRequest;
-              return device.readExams!(account, jwTermCode, readOperations.jw);
+              return device.readExams(account, jwTermCode, readOperations.jw);
             })
             : undefined,
         ]);
@@ -943,7 +940,7 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
   function refreshExams(): Promise<boolean> {
     if (examOperation) return examOperation;
     const account = state.account;
-    if (changingAccount || state.loggingIn || !account || !state.authenticated || !device.readExams || !device.saveExams) return Promise.resolve(false);
+    if (changingAccount || state.loggingIn || !account || !state.authenticated) return Promise.resolve(false);
     const owner = identity;
     const valid = () => identity === owner && state.account?.lntId === account.lntId;
     const started = Date.now();
@@ -954,12 +951,12 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
         const operation: SchoolReadOperation = {};
         const { jwTermCode } = await refreshAcademicCalendar(account, state.schedule, operation);
         if (!valid()) return false;
-        const exams = await device.readExams!(account, jwTermCode, operation);
+        const exams = await device.readExams(account, jwTermCode, operation);
         if (!valid()) return false;
         saving = true;
         const success = await enqueueWrite(async () => {
           if (!valid()) return false;
-          await device.saveExams!(account, exams);
+          await device.saveExams(account, exams);
           if (!valid()) return false;
           publish({ exams });
           return true;

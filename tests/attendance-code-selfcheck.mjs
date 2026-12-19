@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { attendanceCodeQueryErrorText, queryAttendanceCodeTest } from '../src/attendance-code.ts';
-import { configureRuntimeLogger } from '../src/runtime-logger.ts';
 
 const originalFetch = globalThis.fetch;
 
@@ -40,39 +39,6 @@ test('the debug query distinguishes HTTP, response and network failures', async 
       });
     });
   }
-});
-
-test('the debug query records only fixed diagnostic fields', async () => {
-  const logs = [];
-  configureRuntimeLogger((...fields) => logs.push(fields));
-  try {
-    await withFetch(async () => Response.json({ code: '0000' }), async () => {
-      await queryAttendanceCodeTest('private-demo-record');
-    });
-  } finally {
-    configureRuntimeLogger(() => {});
-  }
-  assert.deepEqual(logs.map(([operation, result, duration, status, code]) => [
-    operation, result, typeof duration, status, code,
-  ]), [
-    ['attendance-code', 'success', 'number', 200, null],
-  ]);
-  assert.doesNotMatch(JSON.stringify(logs), /private-demo-record/);
-
-  logs.length = 0;
-  configureRuntimeLogger((...fields) => logs.push(fields));
-  try {
-    await withFetch(async () => new Response('service failure', { status: 503 }), async () => {
-      await assert.rejects(queryAttendanceCodeTest('private-demo-record'));
-    });
-  } finally {
-    configureRuntimeLogger(() => {});
-  }
-  assert.deepEqual(logs.map(([operation, result, duration, status, code]) => [
-    operation, result, typeof duration, status, code,
-  ]), [
-    ['attendance-code', 'failed', 'number', 503, null],
-  ]);
 });
 
 test('the query maps missing, service and network failures to distinct messages', () => {

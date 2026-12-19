@@ -58,6 +58,7 @@ function schoolFixture(files = new Map(), accountId = 41, rows = [lesson('course
       fixture.post(token, `school-attendance:${owner}:${rollcallId}`, endAt, rollcallId, owner, course, method),
     isBatteryOptimizationExempt: () => fixture.batteryExempt?.(),
     addListener(_event, listener) { onStop = listener; return { remove() { onStop = undefined; } }; } };
+  let examCache = null;
   const fixture = { files, cancellations, scheduled, finished, notices, dismissed, calls, runtimeRecords, alerts, settingsOpened: 0, account, presented, permission: true, isCurrent: job.isCurrent,
     async scheduleJob() { if (fixture.scheduleFailure) throw Error('JOB_SCHEDULE private-account'); },
     async cancelJob() { if (fixture.cancelFailure) throw Error('JOB_CANCEL private-account'); },
@@ -68,7 +69,7 @@ function schoolFixture(files = new Map(), accountId = 41, rows = [lesson('course
     getPermissions: async () => ({ granted: fixture.permission }),
     loadLearning: async () => {
       const settings = files.has('settings') ? JSON.parse(files.get('settings')) : learning.defaultSettings();
-      if (!files.has('removed')) return { learning: files.has('learning') ? JSON.parse(files.get('learning')) : cached, account, selected: account, accounts: [account], settings };
+      if (!files.has('removed')) return { learning: files.has('learning') ? JSON.parse(files.get('learning')) : cached, account, selected: account, accounts: [account], settings, exams: examCache };
       let reminderCleanupFailed = false;
       try {
         for (const suffix of ['tmp', 'json']) {
@@ -98,9 +99,9 @@ function schoolFixture(files = new Map(), accountId = 41, rows = [lesson('course
     },
   };
   const device = { load: () => fixture.loadLearning(),
-    get readExams() { return fixture.readExams; },
-    get saveExams() { return fixture.saveExams; },
-    save: value => fixture.saveLearning(value),
+    async save(value, firstExams) { await fixture.saveLearning(value); examCache = firstExams ?? examCache; },
+    readExams: async (owner, term) => fixture.readExams?.(owner, term) ?? { term: exams.examTermCode(term), rows: [] },
+    saveExams: async (owner, value) => { assert.equal(owner.lntId, accountId); examCache = value; },
     saveSettings: patch => fixture.saveSettings(patch),
     openSession: (system, credentials) => fixture.openSession(system, credentials),
     bindSessions: (credentials, sessions) => fixture.bindSessions(credentials, sessions),
@@ -1331,7 +1332,7 @@ for (const action of ['switch', 'logout', 'login', 'cancel-login', 'failed-login
       learning: selected ? { version: 1, account: selected, todos: [], todosAt: 1000, term: null, courses: [], coursesAt: null,
         schedule: null, scheduleAt: null, history: [], historyAt: null, rollcalls: [], rollcallsAt: null, attendance: {} } : null, exams });
     let persisted = state(account, { term: '2026-2027-1', rows: [exam] });
-    const transition = async selected => {
+    const transition = async (selected, examCache) => {
       transitionStarted = true;
       assert.equal(pending.size, settings.examOffsets.length);
       assert.deepEqual([...presented], ['school-exam:41:old:60', 'school-attendance:41:old']);
@@ -1349,7 +1350,7 @@ for (const action of ['switch', 'logout', 'login', 'cancel-login', 'failed-login
         cancellationFails = true;
         presented.add('school-exam:42:old:60');
       }
-      return persisted = state(selected);
+      return persisted = state(selected, examCache);
     };
     const store = learning.createLearning({
       load: async () => persisted,
@@ -1360,10 +1361,12 @@ for (const action of ['switch', 'logout', 'login', 'cancel-login', 'failed-login
         return loginSessions[system];
       },
       bindSessions: async () => state(other),
-      save: value => {
+      save: (value, examCache) => {
         assert.deepEqual(value.account, other);
-        return transition(other);
+        return transition(other, examCache);
       },
+      readExams: async (_owner, term) => ({ term: exams.examTermCode(term), rows: [] }),
+      saveExams: async () => assert.fail('Account changes do not independently save exam arrangements'),
       discardLogin: async () => persisted,
       read: async action => ({
         todos: { todo_list: [] }, rollcalls: { rollcalls: [] },
@@ -1443,7 +1446,7 @@ async function foregroundFixture(rows = [], { examCache = null, attendance = fal
   let selectedId = fixture.account.lntId;
   fixture.loadLearning = async () => {
     const initial = await loadAccount();
-    return selectedId === other.account.lntId ? { ...other, accounts, settings: initial.settings } : { ...initial, accounts, exams: examCache };
+    return selectedId === other.account.lntId ? { ...other, accounts, settings: initial.settings } : { ...initial, accounts, exams: initial.exams ?? examCache };
   };
   fixture.selectAccount = async id => {
     selectedId = id;
@@ -1615,7 +1618,6 @@ test('timetable refresh updates class and Job times, and exam refresh updates on
   assert.equal(f.reads.filter(read => read === 'scheduled').length, 1);
 
   f.fixture.readExams = async () => ({ term, rows: [{ ...exam, time: '15:00-17:00', startAt: monday(15) }] });
-  f.fixture.saveExams = async () => {};
   f.reads.length = 0;
   assert.equal(await f.context.refreshExams(), true);
   await flush();
