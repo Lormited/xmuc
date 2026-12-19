@@ -170,9 +170,12 @@ function useLearningValue() {
     return learning.login(credentials);
   }
   function logout(ids?: number[]) {
-    setSyncFeedback(idleFeedback);
-    clearHistoryResult();
-    setSelectedWeek(null);
+    const selectedId = learning.getSnapshot().account?.lntId;
+    if (!ids || selectedId === undefined || ids.includes(selectedId)) {
+      setSyncFeedback(idleFeedback);
+      clearHistoryResult();
+      setSelectedWeek(null);
+    }
     return learning.logout(ids);
   }
   async function selectAccount(id: number) {

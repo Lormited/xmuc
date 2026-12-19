@@ -755,14 +755,15 @@ export const schoolDevice: SchoolDevice = {
     active = null; restored = false; sessionFailure = 'AUTH_REQUIRED';
     return restoreCache(saved, version);
   },
-  async remove(ids) {
-    const version = await stopSession();
+  async remove(ids, keepSelectedId) {
+    const version = keepSelectedId === undefined ? await stopSession() : generation;
     const removing = new Set(ids);
     let removingSelected = false;
     const saved = await persistCache(cache => {
       const accounts = cache.accounts.filter(entry => !removing.has(entry.account.lntId));
       if (cache.accounts.length - accounts.length !== removing.size) throw fail('AUTH_REQUIRED');
       removingSelected = cache.selectedId !== null && removing.has(cache.selectedId);
+      if (keepSelectedId !== undefined && (cache.selectedId !== keepSelectedId || removingSelected)) throw fail('AUTH_REQUIRED');
       return { ...cache, accounts,
         selectedId: removingSelected ? accounts[0]?.account.lntId ?? null : cache.selectedId };
     }, version);
