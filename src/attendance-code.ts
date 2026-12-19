@@ -2,8 +2,6 @@ import { logRuntime } from './runtime-logger.ts';
 
 const SERVICE_URL = 'https://cf.kpoier.com/attendances';
 
-export const DEMO_ATTENDANCE_CODE = '0000';
-
 export type AttendanceCodeTestRecord = {
   code: string;
   id: string;
