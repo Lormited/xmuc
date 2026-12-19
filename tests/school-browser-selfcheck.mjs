@@ -1922,6 +1922,7 @@ function pages(f, { development = true, reminders = null } = {}) {
   };
   const native = { ToastAndroid: { SHORT: 0, show: message => toasts.push(message) },
     Clipboard: { setString: value => copied.push(value) },
+    Keyboard: { dismiss: () => { if (f.dismissKeyboard) setImmediate(f.dismissKeyboard); } },
     Linking: { openSettings: async () => f.openApplicationSettings?.(), openURL: async url => { openedUrls.push(url); } },
     AppState: { currentState: 'active', addEventListener(_event, listener) {
     todoClock.listeners.add(listener);
@@ -2023,7 +2024,8 @@ function pages(f, { development = true, reminders = null } = {}) {
     '@/learning': learningViews, '@/swipe-pages': { SwipePages: 'SwipePages' } });
   let accountsFocused = true, accountsMode;
   const accountsPage = loadPage('../app/accounts.tsx', { ...pageMocks, 'expo-router': { router, useNavigation: () => ({ isFocused: () => accountsFocused }), useLocalSearchParams: () => ({ mode: accountsMode }) } });
-  const classSettings = loadPage('../src/class-reminder-settings.tsx', { react, 'react-native': native,
+  const classSettings = loadPage('../src/class-reminder-settings.tsx', { react: { ...react, useLayoutEffect: effect => effect() }, 'react-native': native,
+    'expo-router': { useFocusEffect: callback => settingsFocusEffects.push(callback) },
     './learning-context': learningContext, './haptics': haptics, './school-reminder-device': { syncClassReminders: async () => true }, './ui': ui });
   const homeworkLimit = loadPage('../src/homework-limit.tsx', {
     ...pageMocks, '@/haptics': haptics,
@@ -2034,7 +2036,7 @@ function pages(f, { development = true, reminders = null } = {}) {
   const settingsPage = loadPage('../app/settings.tsx', { ...pageMocks, '@/homework-limit': homeworkLimit,
     'expo-router': { router, useFocusEffect: callback => settingsFocusEffects.push(callback) },
     '@/haptics': haptics, '@/class-reminder-settings': classSettings,
-    '@/school-reminder-device': { isBatteryOptimizationExempt: () => f.batteryExempt === true },
+    '@/school-reminder-device': { isBatteryOptimizationExempt: () => f.readBatteryExemption?.() ?? f.batteryExempt === true },
   });
   const examsPage = loadPage('../app/exams.tsx', pageMocks);
   const learningMocks = { react, 'react-native': native, 'expo-router': { router }, './learning-context': learningContext,
@@ -2476,6 +2478,36 @@ test('account sheets fit content and keep scrolling bounded for different accoun
   }
 });
 
+test('settings read battery exemption once per focus and after returning from system settings', async () => {
+  const f = fixture();
+  await f.learning.restore();
+  let reads = 0, exempt = false;
+  f.readBatteryExemption = () => { reads++; return exempt; };
+  const app = pages(f);
+  app.render();
+  const guidance = () => app.find(app.settings(), props => props?.action === '打开系统设置');
+  guidance();
+  const leave = app.focusSettings();
+  assert.equal(reads, 1);
+  assert.ok(guidance());
+  await guidance().props.onPress();
+  app.todoClock.emit('background');
+  exempt = true;
+  app.todoClock.emit('active');
+  assert.equal(reads, 2);
+  assert.equal(guidance(), undefined);
+  leave();
+
+  exempt = false;
+  app.todoClock.emit('background');
+  app.todoClock.emit('active');
+  assert.equal(reads, 2);
+  const leaveAgain = app.focusSettings();
+  assert.equal(reads, 3);
+  assert.ok(guidance());
+  leaveAgain();
+});
+
 test('notification settings show background permission guidance until the battery exemption is granted', async () => {
   const f = fixture();
   await f.learning.restore();
@@ -2487,6 +2519,10 @@ test('notification settings show background permission guidance until the batter
   app.render(); app.runStartupEffects(); await tick(); app.render(); app.runStartupEffects();
   const setting = () => app.find(app.settings(), props => props?.title === '签到提醒').props.trailing;
   const details = () => app.find(app.settings(), props => props?.action === '打开系统设置');
+  const reminderListeners = [...app.todoClock.listeners];
+  assert.equal(reminderListeners.length, 1);
+  app.settings();
+  const unfocus = app.focusSettings();
   assert.equal(setting().props.value, false);
   const rows = React.Children.toArray(app.settings().props.children);
   assert.equal(rows[0].props.children, '通知');
@@ -2508,9 +2544,6 @@ test('notification settings show background permission guidance until the batter
   app.render();
   assert.equal(setting().props.value, false);
   assert.ok(details());
-  const reminderListeners = [...app.todoClock.listeners];
-  assert.equal(reminderListeners.length, 1);
-  const unfocus = app.focusSettings();
   assert.equal(app.todoClock.listeners.size, 2);
   f.batteryExempt = true;
   app.todoClock.emit('background');
@@ -2536,9 +2569,6 @@ test('notification settings show background permission guidance until the batter
   const leave = app.focusSettings();
   assert.equal(details(), undefined);
   leave();
-  const reopened = pages(f);
-  reopened.render();
-  assert.equal(reopened.find(reopened.settings(), props => props?.action === '打开系统设置'), undefined);
 });
 
 
@@ -3244,6 +3274,130 @@ test('a late history result cannot clear or replace the request after switching 
   assert.equal(app.render().historySyncResult, 'success');
 });
 
+
+async function classReminderEditor() {
+  const f = fixture();
+  await f.learning.restore();
+  await f.learning.setSettings({ classReminders: true });
+  f.cacheMoves.length = 0;
+  const syncs = [];
+  f.syncClassReminders = async () => {
+    const { classReminders, classReminderMinutes } = f.learning.getSnapshot();
+    syncs.push([classReminders, classReminderMinutes]);
+    return !f.failClassSync;
+  };
+  const app = pages(f);
+  function controls() {
+    app.render();
+    const component = app.find(app.settings(), (_, node) => node.type?.name === 'ClassReminderSettingsRows');
+    const rows = component.type(component.props);
+    return {
+      minutes: app.find(app.find(rows, props => props?.title === '提前时间')?.props.trailing,
+        props => props?.accessibilityLabel === '课前提醒提前分钟数')?.props,
+      toggle: app.find(rows, props => props?.title === '课前提醒').props.trailing.props,
+      retry: app.find(rows, props => props?.label === '重试课前提醒设置')?.props,
+    };
+  }
+  return { f, app, syncs, controls };
+}
+
+test('class reminder minutes save and sync once when editing ends', async () => {
+  const { f, syncs, controls } = await classReminderEditor();
+  for (const value of ['1', '12', '120']) {
+    controls().minutes.onChangeText(value);
+    await tick();
+    assert.equal(controls().minutes.value, value);
+    assert.deepEqual(f.cacheMoves, []);
+    assert.deepEqual(syncs, []);
+  }
+  controls().minutes.onBlur();
+  await tick();
+  assert.equal(controls().minutes.value, '120');
+  assert.deepEqual(f.cacheMoves, [cacheName]);
+  assert.deepEqual(syncs, [[true, 120]]);
+});
+
+test('turning off class reminders while typing saves the final minutes without scheduling them', async () => {
+  const { f, syncs, controls } = await classReminderEditor();
+  const { minutes, toggle } = controls();
+  f.dismissKeyboard = () => minutes.onBlur();
+  minutes.onChangeText('120');
+  // The handled Switch tap reaches onValueChange with the input still focused.
+  toggle.onValueChange(false);
+  await tick();
+  assert.equal(controls().toggle.value, false);
+  assert.deepEqual(f.cacheMoves, [cacheName]);
+  assert.deepEqual(syncs, [[false, 120]]);
+
+  controls().toggle.onValueChange(true);
+  await tick();
+  assert.equal(controls().minutes.value, '120');
+  assert.deepEqual(syncs, [[false, 120], [true, 120]]);
+});
+
+test('leaving settings saves the final class reminder minutes even without input blur', async () => {
+  const { f, app, syncs, controls } = await classReminderEditor();
+  controls();
+  const leave = app.focusSettings();
+  controls().minutes.onChangeText('999');
+  const { minutes } = controls();
+  leave();
+  await tick();
+  assert.deepEqual(syncs, [[true, 999]]);
+  minutes.onBlur();
+  await tick();
+  assert.equal(controls().minutes.value, '999');
+  assert.deepEqual(f.cacheMoves, [cacheName]);
+  assert.deepEqual(syncs, [[true, 999]]);
+});
+
+test('tapping another settings switch ends the class reminder minutes edit', async () => {
+  const { f, app, syncs, controls } = await classReminderEditor();
+  controls().minutes.onChangeText('45');
+  const { minutes } = controls();
+  f.dismissKeyboard = () => minutes.onBlur();
+  const refresh = app.find(app.settings(), props => props?.title === '刷新课表').props.trailing.props;
+  refresh.onValueChange(!refresh.value);
+  await tick();
+  assert.equal(controls().minutes.value, '45');
+  assert.deepEqual(syncs, [[true, 45]]);
+});
+
+test('empty, zero and equivalent class reminder minutes restore 10 without saving or syncing', async () => {
+  const { f, syncs, controls } = await classReminderEditor();
+  for (const value of ['', '0', '010']) {
+    controls().minutes.onChangeText(value);
+    controls().minutes.onBlur();
+    await tick();
+    assert.equal(controls().minutes.value, '10');
+  }
+  assert.deepEqual(f.cacheMoves, []);
+  assert.deepEqual(syncs, []);
+});
+
+test('a class reminder minutes submission can retry both a failed write and failed scheduling', async () => {
+  const { f, app, syncs, controls } = await classReminderEditor();
+  f.failWrite = true;
+  controls().minutes.onChangeText('60');
+  controls().minutes.onBlur();
+  await tick();
+  assert.equal(controls().minutes.value, '10');
+  assert.deepEqual(syncs, []);
+
+  f.failWrite = false;
+  f.failClassSync = true;
+  controls().retry.onPress();
+  await tick();
+  assert.equal(controls().minutes.value, '60');
+  assert.deepEqual(app.toasts, ['提醒设置失败']);
+
+  f.failClassSync = false;
+  controls().retry.onPress();
+  await tick();
+  assert.equal(controls().retry, undefined);
+  assert.deepEqual(f.cacheMoves, [cacheName]);
+  assert.deepEqual(syncs, [[true, 60], [true, 60]]);
+});
 
 test('settings share the lavender switch colors, reminder icons and the minutes baseline', async () => {
   const f = fixture(); await f.learning.restore();
