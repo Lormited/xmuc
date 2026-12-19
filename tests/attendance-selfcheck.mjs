@@ -393,10 +393,17 @@ async function realScreen(reply = async () => ({ result: 'success', message: 'хн
   const account = { lntId: 42, studentNumber: '001234', name: '' };
   const credentials = { username: account.studentNumber, password: 'fixture' };
   const sessions = { lnt: { system: 'lnt' }, jw: { system: 'jw' } };
-  let settings = defaultSettings(), saved = null;
-  const load = async () => ({ learning: saved, account: saved?.account ?? null, accounts: saved ? [account] : [], selected: saved?.account ?? null, settings });
+  let settings = defaultSettings(), saved = null, exams = null;
+  const load = async () => ({ learning: saved, account: saved?.account ?? null, accounts: saved ? [account] : [], selected: saved?.account ?? null, settings, exams });
   const device = {
-    load, discardLogin: load, save: async value => { saved = value; }, clear: async () => { saved = null; },
+    load, discardLogin: load,
+    save: async (value, examCache) => { saved = value; exams = examCache ?? exams; },
+    clear: async () => { saved = exams = null; },
+    readExams: async (_account, term) => {
+      assert.equal(term, '20261');
+      return { term: '2026-2027-1', rows: [] };
+    },
+    saveExams: async (owner, value) => { assert.equal(owner.lntId, account.lntId); exams = value; },
     openSession: async (system, input) => {
       assert.deepEqual(input, credentials);
       return sessions[system];

@@ -21,7 +21,7 @@ export const periods = [
   ['14:30', '15:15'], ['15:25', '16:10'], ['16:40', '17:25'], ['17:35', '18:20'],
   ['19:10', '19:55'], ['20:05', '20:50'], ['21:00', '21:45'],
 ];
-export type Session = { id: string; courseId: string; day: number; start: number; length: number; room?: string; teacher?: string; time?: string; planId?: string; weeks?: string };
+export type Session = { id: string; courseId: string; day: number; start: number; length: number; room?: string; teacher?: string; time?: string; weeks?: string };
 export type SessionGroup = { day: number; start: number; end: number; sessions: Session[] };
 export function groupSessions(sessions: Session[]): SessionGroup[] {
   const groups: SessionGroup[] = [];
@@ -46,7 +46,7 @@ export type Rollcall = {
   title?: string;
 };
 export function cleanCode(input: string) { return input.replace(/\D/g, '').slice(0, 4); }
-export type HistoryItem = { id: string; course: string; date: string; time: string; type: string; status: 'success' | 'absent' | 'late' | 'unknown'; detail?: string | null; at?: number };
+export type HistoryItem = { id: string; course: string; date: string; time: string; type: string; status: 'success' | 'absent' | 'late' | 'unknown'; detail?: string | null };
 export function historyLabel(status: HistoryItem['status']) {
   return status === 'success' ? '已签到' : status === 'late' ? '迟到' : status === 'absent' ? '缺勤' : '未知';
 }

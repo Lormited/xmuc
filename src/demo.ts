@@ -24,7 +24,7 @@ const schedule = { jwTermCode: '20261', name: term.name, currentWeek: 15, weeks:
 function signed(index: number, time: string) {
   const course = courses[index];
   return { course_id: course.id, course_name: course.name, rollcall_id: course.id, rollcall_time: time,
-    title: course.name, student_status: 'on_call_fine', status: 'on_call_fine', student_status_detail: null, is_number: true };
+    status: 'on_call_fine', student_status_detail: null, is_number: true };
 }
 const history = [
   signed(0, '2026-12-14T08:05:00+08:00'), signed(6, '2026-12-11T10:12:00+08:00'),
@@ -49,7 +49,7 @@ const todos = assignments.map(([index, title, description], i) => {
   const end = new Date(now);
   end.setUTCDate(end.getUTCDate() + i);
   end.setUTCHours(15, 59);
-  return { id: i + 1, course_id: course.id, course_name: course.name, title, type: 'homework', end_time: end.toISOString(), is_locked: false,
+  return { id: i + 1, course_id: course.id, course_name: course.name, title, type: 'homework', end_time: end.toISOString(),
     detail: { description, uploads: i === 0 ? [{ reference_id: 1, name: '实验指导书.pdf', size: 325632, type: 'document', status: 'ready', allow_download: true }] : [] } };
 });
 const exams = { term: '2026-2027-1', rows: courses.slice(0, 2).map(({ id, name }, index) => {
