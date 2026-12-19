@@ -8,10 +8,10 @@ import java.util.TimeZone
 
 internal object RuntimeLog {
   private const val CAPACITY = 5 * 1024 * 1024
-  private val operations = setOf("login", "login-browser", "renewal", "account-switch", "refresh", "refresh-history", "cache-read", "cache-write", "cache-clear", "attendance", "background-job", "background-job-work", "notification", "school-request",
+  private val operations = setOf("login", "login-browser", "renewal", "account-switch", "refresh", "refresh-history", "cache-read", "cache-write", "cache-clear", "attendance", "attendance-code", "background-job", "background-job-work", "notification", "school-request",
     "jw-timetable-entry", "jw-exam-entry", "jw-timetable-entry-request", "jw-exam-entry-request", "jw-terms-request", "jw-week-request", "jw-timetable-request", "jw-class-request", "jw-exam-request", "jw-timetable", "jw-exams", "jw-exams-save", "jw-course-group")
   private val results = setOf("start", "success", "failed", "cancelled", "ended", "skipped", "stop")
-  private val codes = setOf("AUTH_REQUIRED", "INVALID_CREDENTIALS", "HTTP_ERROR", "NETWORK", "TIMEOUT", "INVALID_RESPONSE", "INVALID_TOKEN", "INVALID_ACADEMIC_SESSION", "INVALID_CALLBACK", "AUTH_FAILED", "BUSY", "UNTRUSTED_LINK", "INVALID_AUTHORIZATION", "WEBVIEW_PROCESS_GONE", "COOKIE_STORAGE", "CACHE_STORAGE", "INVALID_CACHE", "CANCELLED", "CLEANUP_REQUIRED", "CLEANUP_FAILED", "SESSION_DRAINING", "INVALID_ROLLCALLS", "INVALID_TODOS", "INVALID_COURSES", "INVALID_HISTORY", "INVALID_LNT_TERM", "INVALID_ATTENDANCE", "UNEXPECTED",
+  private val codes = setOf("AUTH_REQUIRED", "INVALID_CREDENTIALS", "HTTP_ERROR", "NETWORK", "TIMEOUT", "INVALID_RESPONSE", "AUTH_FAILED", "UNTRUSTED_LINK", "COOKIE_STORAGE", "CACHE_STORAGE", "INVALID_CACHE", "CANCELLED", "CLEANUP_FAILED", "INVALID_ROLLCALLS", "INVALID_TODOS", "INVALID_COURSES", "INVALID_HISTORY", "INVALID_LNT_TERM", "INVALID_ATTENDANCE", "UNEXPECTED",
     "INVALID_SCHEDULE", "INVALID_SCHEDULE_WEEKS", "INVALID_TERMS", "INVALID_WEEKS", "NO_CURRENT_TERM", "LEARNING_RESTORE", "REMINDER_STORAGE",
     "INVALID_SEMESTER", "INVALID_TERM", "INVALID_HISTORY_QUERY", "INVALID_QR", "QR_ACTIVITY_MISMATCH", "INVALID_SETTINGS",
     "UNTRUSTED_LANDING", "UNTRUSTED_REDIRECT_URL", "UNTRUSTED_REDIRECT_TARGET", "UNTRUSTED_SERVICE", "GROUP_FOUND", "GROUP_NOT_PROVIDED", "INVALID_GROUP_FIELD", "EMPTY_TIMETABLE", "EMPTY_EXAMS", "INVALID_EXAM_TERM", "INVALID_EXAMS", "EXAM_ACCESS_DENIED")

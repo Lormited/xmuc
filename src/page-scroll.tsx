@@ -20,8 +20,9 @@ export function PageScroll({ children }: { children: ReactNode }) {
   const atTop = useSharedValue(false);
   const scroll = useAnimatedScrollHandler({
     onScroll: event => {
-      offset.set(event.contentOffset.y);
-      if (Platform.OS === 'ios' && custom && !refreshing) {
+      if (Platform.OS !== 'ios') {
+        offset.set(event.contentOffset.y);
+      } else if (!refreshing) {
         const distance = Math.min(96, Math.max(0, -event.contentOffset.y * 0.5));
         pull.set(distance);
         if (!reducedMotion) rotation.set(distance / REFRESH_THRESHOLD * 240);
@@ -56,7 +57,7 @@ export function PageScroll({ children }: { children: ReactNode }) {
   const gesture = useSimultaneousGestures(native, drag);
   const contentStyle = useAnimatedStyle(() => ({ transform: [{ translateY: Platform.OS !== 'ios' && custom && !reducedMotion ? pull.get() * 0.28 : 0 }] }));
   const content = <Animated.ScrollView style={{ flex: 1 }} contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" directionalLockEnabled nestedScrollEnabled showsVerticalScrollIndicator={false}
-    onScroll={scroll} scrollEventThrottle={16} bounces alwaysBounceVertical overScrollMode="always"
+    onScroll={custom ? scroll : undefined} scrollEventThrottle={custom ? 16 : undefined} bounces alwaysBounceVertical overScrollMode="always"
     contentContainerStyle={{ flexGrow: 1, paddingBottom: config.tab ? 116 + insets.bottom : 30 + insets.bottom }}>
     <Animated.View style={contentStyle}>{children}</Animated.View>
   </Animated.ScrollView>;

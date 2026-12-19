@@ -2,6 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { examTermCode, examsFrom } from '../src/exams.ts';
 
+const inactiveExamDevice = {
+  readExams: async () => assert.fail('This operation does not read exam arrangements'),
+  saveExams: async () => assert.fail('This operation does not write exam arrangements'),
+};
+
 test('exam term follows active academic term beyond teaching weeks', () => {
   assert.equal(examTermCode('20261'), '2026-2027-1');
   assert.equal(examTermCode('20262'), '2026-2027-2');
@@ -97,6 +102,7 @@ test('account switch waits for an in-flight exam reminder before selection', asy
   const pending = new Promise(resolve => { release = () => { scheduled.add('school-exam:41:exam:60'); resolve(); }; });
   const device = {
     load: async () => snapshot(account, exams),
+    ...inactiveExamDevice,
     select: async () => { selected = true; assert.equal(scheduled.size, 1); return snapshot(target, null); },
     read: async () => { throw Error('OFFLINE'); },
   };
@@ -117,6 +123,7 @@ test('rapid exam offset updates compose inside the settings write queue', async 
   const settings = defaultSettings();
   let saved = settings;
   const learning = createLearning({
+    ...inactiveExamDevice,
     load: async () => ({ learning: null, account: null, selected: null, accounts: [], settings: saved }),
     saveSettings: async patch => (saved = { ...saved, ...patch }),
   });
@@ -147,6 +154,7 @@ test('removing an inactive account preserves current scheduled reminders', async
   let accounts = [account, other], current = account, cleared = 0;
   const state = () => ({ account: current, selected: current, accounts, settings, learning: null });
   const store = createLearning({
+    ...inactiveExamDevice,
     load: async () => state(),
     remove: async ids => {
       accounts = accounts.filter(item => !ids.includes(item.lntId));

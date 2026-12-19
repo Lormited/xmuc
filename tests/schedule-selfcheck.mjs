@@ -67,7 +67,7 @@ test('semester display uses the validated school code even with an English cache
 test('schedule needs only arrangement rows, keeps late sections, and validates their bounds', () => {
   const view = scheduleModule.schoolScheduleView(makeData([{ ...row, KSJCDM: 11, JSJCDM: 12 }]), new Date(at));
   assert.deepEqual(view.periods, [...defaultPeriods, ['', '']]);
-  assert.equal(view.sessions[0].time, '08:00 — 09:40');
+  assert.equal(view.sessionsForWeek(8)[0].time, '08:00 — 09:40');
   for (const patch of [{ XQ: 8 }, { KSJCDM: 0 }, { KSJCDM: 3, JSJCDM: 2 }, { JSJCDM: 101 }, { KSSJ: '08:75' }, { JSSJ: '0700' }]) {
     assert.throws(() => scheduleModule.scheduleRowsFrom({ success: true, pkjgList: [{ ...row, ...patch }] }));
   }
@@ -121,7 +121,8 @@ test('grid uses default sections while lessons retain actual plan times and cach
   assert.equal(view.currentWeek, 9);
   assert.deepEqual(view.periods, defaultPeriods);
   assert.deepEqual(view.periods.slice(6, 8), [['16:40', '17:25'], ['17:35', '18:20']]);
-  assert.equal(view.sessionsForWeek(9)[0].planId, 'b');
+  assert.ok(!('sessions' in view));
+  assert.ok(!('planId' in view.sessionsForWeek(9)[0]));
   assert.equal(view.sessionsForWeek(9)[0].time, '09:00 — 10:40');
   assert.equal(view.weekDays(9)[0].today, true);
   const empty = scheduleModule.schoolScheduleView(makeData([]), new Date(at));
