@@ -2079,12 +2079,15 @@ function pages(f, { development = true, reminders = null } = {}) {
     },
     clearTimeout(timer) { todoClock.timers.delete(timer); },
   });
-  let scrollConfig, drag, nativeScroll, holdSpring = false;
+  let scrollConfig, drag, holdSpring = false, scrollWrites = 0;
   const shared = value => ({ get: () => value, set: next => { if (next?.pendingSpring !== true) value = next; } });
   const pageScroll = loadPage('../src/page-scroll.tsx', {
     react: { ...react, useContext: () => scrollConfig }, 'react-native': native, './learning-context': learningContext, './gestures': gestures,
     'react-native-reanimated': { __esModule: true, default: { View: 'View', ScrollView: 'ScrollView' },
-      Easing: { bezier: () => null }, useSharedValue: shared, useAnimatedScrollHandler: handlers => { nativeScroll = handlers; return handlers; },
+      Easing: { bezier: () => null }, useSharedValue: value => {
+        const state = shared(value);
+        return { ...state, set(next) { scrollWrites++; state.set(next); } };
+      }, useAnimatedScrollHandler: handlers => handlers,
       useAnimatedStyle: factory => factory(), withSpring: value => holdSpring ? { pendingSpring: true } : value, withTiming: value => value },
     'react-native-gesture-handler': { GestureDetector: 'GestureDetector', useNativeGesture: () => ({}),
       usePanGesture: handlers => { drag = handlers; return handlers; }, useSimultaneousGestures: () => ({}) },
@@ -2194,6 +2197,10 @@ function pages(f, { development = true, reminders = null } = {}) {
       : page === 'learning' ? renderLearning() : renderProfile();
     return root.type(root.props);
   }
+  function scrollPage(config) {
+    scrollConfig = config;
+    return find(pageScroll.PageScroll({ children: null }), (_props, node) => node.type === 'ScrollView');
+  }
   return {
     navigations, toasts, copied, openedUrls, find, expand, todoClock, derivations,
     resourceBlock: (tree, resource) => find(tree, (props, node) => node.type === ui.ResourceBlock && props.resource === resource),
@@ -2209,12 +2216,15 @@ function pages(f, { development = true, reminders = null } = {}) {
     focusHistory() { focusEffects.at(-1)?.(); },
     pageTree(screen) { return screen.type(screen.props); },
     historyContents(index) { cursor = 30; const screen = historyPage.default(); const swipe = find(screen, props => props?.max === 1); const block = swipe.props.children(index); return block.type(block.props); },
+    scrollPage,
+    get scrollWrites() { return scrollWrites; },
     pull(config, distance = 200, canceled = false, { startOffset = 0, endOffset = startOffset, springPending = false } = {}) {
-      scrollConfig = config; pageScroll.PageScroll({ children: null }); if (!drag.enabled) return false;
+      const scroll = scrollPage(config);
+      if (!drag.enabled) return false;
       holdSpring = springPending;
-      nativeScroll.onScroll({ contentOffset: { y: startOffset } });
+      scroll.props.onScroll.onScroll({ contentOffset: { y: startOffset } });
       drag.onBegin(); drag.onUpdate({ translationY: distance });
-      nativeScroll.onScroll({ contentOffset: { y: endOffset } });
+      scroll.props.onScroll.onScroll({ contentOffset: { y: endOffset } });
       drag.onDeactivate({ canceled }); drag.onFinalize();
       holdSpring = false;
       return true;
@@ -2330,6 +2340,19 @@ test('home content navigation, settings switches and valid pulls each vibrate on
     row.props.trailing.props.onValueChange(!row.props.trailing.props.value);
     assert.equal(app.pulses, count + 1, title);
   }
+});
+
+test('ordinary page scrolling does no pull-to-refresh tracking', async () => {
+  const f = await boundFixture(); await f.learning.restore();
+  const app = pages(f); app.render();
+  const tree = app.pageTree(app.profile());
+  const config = app.find(tree, props => props?.value?.pull && props.value.rotation).props.value;
+  const scroll = app.scrollPage(config);
+  assert.notEqual(scroll.props.scrollEnabled, false);
+  const before = app.scrollWrites;
+  for (let y = 1; y <= 60; y++) scroll.props.onScroll?.onScroll({ contentOffset: { y } });
+  assert.equal(app.scrollWrites - before, 0, '60 ordinary scroll events write no refresh offsets');
+  assert.equal(scroll.props.onScroll, undefined, 'no refresh listener is attached');
 });
 
 test('only the current pull at the top can refresh and vibrate before the previous spring settles', async () => {
@@ -2686,7 +2709,19 @@ test('course cards and bottom-tab changes vibrate once; style choices retain the
   const f = await boundFixture(); await f.learning.restore();
   const app = pages(f); app.render();
   const card = app.find(app.courseList(), props => props?.label === '查看课程：学校课程');
-  card.type(card.props).props.onPress();
+  const press = card.type(card.props).props;
+  const start = { nativeEvent: { pageX: 100, pageY: 100 } };
+  const dragged = { nativeEvent: { pageX: 100, pageY: 120 } };
+  press.onTouchStart(start);
+  press.onTouchMove(dragged);
+  press.onPress(dragged);
+  press.onTouchStart(start);
+  press.onTouchCancel();
+  press.onPress(start);
+  assert.deepEqual(app.navigations, []);
+  assert.equal(app.pulses, 0);
+  press.onTouchStart(start);
+  press.onPress(start);
   assert.equal(app.pulses, 1);
   assert.deepEqual(JSON.parse(JSON.stringify(app.navigations.at(-1))), ['push', { pathname: '/course', params: { id: '3' } }]);
   const tabs = [];
@@ -3081,7 +3116,12 @@ test('school timetable reaches today, selected weeks and conflict details throug
   groupNumber.props.onTouchStart(start);
   groupNumber.props.onTouchMove(dragged);
   groupNumber.props.onPress(dragged);
+  groupNumber.props.onTouchStart(start);
+  groupNumber.props.onTouchCancel();
+  groupNumber.props.onPress(start);
   assert.deepEqual(app.openedUrls, [], 'dragging from the number does not launch QQ');
+  assert.equal(app.pulses, copyPulses + 3, 'dragging or canceling the number gives no pulse');
+  assert.equal(groupNumber.props.onPointerDown, undefined);
   groupNumber.props.onTouchStart(start);
   groupNumber.props.onPress(start);
   qqButton.props.onPress();
