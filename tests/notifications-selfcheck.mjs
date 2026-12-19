@@ -1594,6 +1594,10 @@ test('removing another account clears its notices and lets the current backgroun
   };
   assert.equal(await fixture.setSchoolReminders(true), true);
   await fixture.advance(monday(10));
+  const view = f.render();
+  const week = view.currentScheduleWeek === 9 ? 10 : 9;
+  view.selectWeek(week);
+  assert.equal(f.render().week, week);
   fixture.calls.length = 0;
   const reading = Promise.withResolvers();
   const activities = await fixture.read();
@@ -1616,6 +1620,7 @@ test('removing another account clears its notices and lets the current backgroun
     const poll = fixture.calls.find(([action]) => action === 'rollcalls');
     assert.ok(poll?.[2]);
     assert.equal(await f.context.logout([42]), true);
+    assert.equal(f.render().week, week);
     assert.deepEqual([...f.planned.keys()], planned);
     assert.deepEqual([...f.shown.keys()], kept);
     assert.equal(poll[2].aborted, false);
