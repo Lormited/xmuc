@@ -2548,11 +2548,15 @@ test('the reminder toggle owns its sync without a second Provider effect', async
     return sync();
   } } });
   const context = app.render(); app.runStartupEffects(); await tick();
-  assert.equal(syncs, 1);
+  assert.equal(syncs, 0);
   assert.equal(await context.changeSchoolReminders(true), true);
   app.render(); app.runStartupEffects(); await tick();
-  assert.equal(syncs, 2);
+  assert.equal(syncs, 1);
   assert.equal(f.learning.getSnapshot().reminders, true);
+  assert.equal(await context.changeSchoolReminders(false), true);
+  app.render(); app.runStartupEffects(); await tick();
+  assert.equal(syncs, 2);
+  assert.equal(f.learning.getSnapshot().reminders, false);
 });
 
 test('course cards and bottom-tab changes vibrate once; style choices retain their original feedback', async () => {
