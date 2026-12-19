@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions, type AccessibilityRole, type AccessibilityState, type StyleProp, type TextProps, type ViewStyle } from 'react-native';
-import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
+import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming, type SharedValue } from 'react-native-reanimated';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -41,22 +41,9 @@ export function Glass({ children, style }: { children: ReactNode; style?: StyleP
 export function Background() {
   return <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#fff', overflow: 'hidden' }]}><LinearGradient colors={['#dfd5e9', '#ecd8e3', '#f8f1f4', '#fff']} locations={[0, 0.35, 0.72, 1]} style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 660 }} /></View>;
 }
-export function Screen({ children, tab = false, resource, title, back = false, headerAction, titleProps, scroll = true, headerGap = 24, allowRefresh = true, showStatus = true }: {
-  children: ReactNode; tab?: boolean; resource?: Resource; title: string; back?: boolean; headerAction?: ReactNode; titleProps?: TextProps; scroll?: boolean; headerGap?: number; allowRefresh?: boolean; showStatus?: boolean;
+function RefreshIcon({ refreshing, syncResult, reducedMotion, rotation }: {
+  refreshing: boolean; syncResult: 'success' | 'error' | null; reducedMotion: boolean; rotation: SharedValue<number>;
 }) {
-  const insets = useSafeAreaInsets();
-  const learning = useLearning();
-  const { reducedMotion, data } = learning;
-  const history = resource === 'history';
-  const refresh = history ? learning.refreshHistory : learning.refresh;
-  const refreshing = history ? learning.historyRefreshing : learning.refreshing;
-  const message = history ? data.historyMessage : data.message;
-  const syncResult = history ? (message ? 'error' : learning.historySyncResult) : learning.syncResult;
-  const enabled = allowRefresh && Boolean(tab || resource) && !!data.account;
-  const signingIn = data.loggingIn;
-  const loginRequired = !!data.account && !data.authenticated && !signingIn;
-  const pull = useSharedValue(0);
-  const rotation = useSharedValue(0);
   const spin = useSharedValue(0);
   const result = useSharedValue(0);
   const [lastResult, setLastResult] = useState(syncResult);
@@ -77,13 +64,33 @@ export function Screen({ children, tab = false, resource, title, back = false, h
   }, [refreshing, reducedMotion, syncResult, result]);
   const iconStyle = useAnimatedStyle(() => ({ opacity: 1 - result.get(), transform: [{ rotate: (reducedMotion ? 0 : refreshing || syncResult ? spin.get() : rotation.get()) + 'deg' }, { scale: reducedMotion ? 1 : 1 - result.get() * 0.12 }] }));
   const resultStyle = useAnimatedStyle(() => ({ position: 'absolute', opacity: result.get() }));
+  return <>
+    <Animated.View style={iconStyle}><Icon name="sync-outline" size={23} /></Animated.View>
+    <Animated.View style={resultStyle}>{displayResult === 'error' ? <Icon name="alert-circle-outline" size={23} color={c.amber} /> : <DrawnCheck active={displayResult === 'success'} size={25} />}</Animated.View>
+  </>;
+}
+export function Screen({ children, tab = false, resource, title, back = false, headerAction, titleProps, scroll = true, headerGap = 24, allowRefresh = true, showStatus = true }: {
+  children: ReactNode; tab?: boolean; resource?: Resource; title: string; back?: boolean; headerAction?: ReactNode; titleProps?: TextProps; scroll?: boolean; headerGap?: number; allowRefresh?: boolean; showStatus?: boolean;
+}) {
+  const insets = useSafeAreaInsets();
+  const learning = useLearning();
+  const { reducedMotion, data } = learning;
+  const history = resource === 'history';
+  const refresh = history ? learning.refreshHistory : learning.refresh;
+  const refreshing = history ? learning.historyRefreshing : learning.refreshing;
+  const message = history ? data.historyMessage : data.message;
+  const syncResult = history ? (message ? 'error' : learning.historySyncResult) : learning.syncResult;
+  const enabled = allowRefresh && Boolean(tab || resource) && !!data.account;
+  const signingIn = data.loggingIn;
+  const loginRequired = !!data.account && !data.authenticated && !signingIn;
+  const pull = useSharedValue(0);
+  const rotation = useSharedValue(0);
   return <View style={{ flex: 1, backgroundColor: '#fff' }}><Background />
     <View style={[s.between, { marginHorizontal: back ? 18 : 24, marginTop: Math.max(insets.top, 12), marginBottom: headerGap, minHeight: 48, gap: 8 }]}>
       <View style={[s.inline, { flex: 1, gap: 8 }]}>{back && <Tap label="返回" onPress={goBack} style={s.iconButton}><Icon name="chevron-back" size={22} /></Tap>}<Text accessibilityRole="header" {...titleProps} style={[s.headerTitle, { flexShrink: 1 }]}>{title}</Text></View>
       {headerAction}
       {enabled && !loginRequired && <Tap label={history ? (refreshing ? '正在刷新历史签到' : '刷新历史签到') : refreshing ? '正在同步所有学习数据' : syncResult === 'success' ? '同步成功，再次同步' : syncResult === 'error' ? '同步失败，重新同步' : '同步所有学习数据'} accessibilityState={{ busy: refreshing }} disabled={signingIn} onPress={refresh} style={[s.iconButton, { backgroundColor: 'transparent' }]}>
-        <Animated.View style={iconStyle}><Icon name="sync-outline" size={23} /></Animated.View>
-        <Animated.View style={resultStyle}>{displayResult === 'error' ? <Icon name="alert-circle-outline" size={23} color={c.amber} /> : <DrawnCheck active={displayResult === 'success'} size={25} />}</Animated.View>
+        <RefreshIcon refreshing={refreshing} syncResult={syncResult} reducedMotion={reducedMotion} rotation={rotation} />
       </Tap>}
     </View>
     {showStatus && (loginRequired ? <View style={{ marginHorizontal: 24, marginBottom: 12 }}><SchoolLoginNotice /></View>
