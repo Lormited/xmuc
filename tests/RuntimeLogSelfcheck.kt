@@ -50,6 +50,20 @@ fun main() {
     check("\"operation\":\"jw-course-group\",\"result\":\"success\",\"code\":\"GROUP_NOT_PROVIDED\"" in schoolLogs)
     check("private-group-value" !in schoolLogs)
 
+    RuntimeLog.append(directory, "attendance-code", "success", 12, 200)
+    RuntimeLog.append(directory, "attendance-code", "failed", 34, 503)
+    RuntimeLog.append(directory, "attendance-code", "failed", 56, code = "private-network-details")
+    val attendanceLogs = RuntimeLog.read(directory)
+    val attendanceEvents = attendanceLogs.lineSequence()
+      .filter { "\"operation\":\"attendance-code\"" in it }
+      .map { it.substringAfter("\",") }.toList()
+    check(attendanceEvents == listOf(
+      "\"operation\":\"attendance-code\",\"result\":\"success\",\"durationMs\":12,\"httpStatus\":200}",
+      "\"operation\":\"attendance-code\",\"result\":\"failed\",\"durationMs\":34,\"httpStatus\":503}",
+      "\"operation\":\"attendance-code\",\"result\":\"failed\",\"durationMs\":56}",
+    )) { "Unexpected attendance-code events: $attendanceEvents" }
+    check(RuntimeLog.export(directory, cache).readText() == attendanceLogs)
+
     RuntimeLog.append(directory, "school-request", "success", 1, 200)
     val currentLine = RuntimeLog.read(directory).trimEnd().lineSequence().last() + "\n"
     val saved = File(directory, "runtime-logs.txt")
