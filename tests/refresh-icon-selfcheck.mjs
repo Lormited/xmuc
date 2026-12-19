@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { jsx, jsxs } from 'react/jsx-runtime';
+import { Fragment, jsx, jsxs } from 'react/jsx-runtime';
 import { loadInCurrentRealm } from './test-module.mjs';
 
 // Exercise Screen with deterministic React effects and Reanimated frames.
@@ -9,6 +9,8 @@ let effects = [];
 let presses = 0;
 let learning = { refresh: () => presses++, data: { account: { lntId: 42 }, authenticated: true }, refreshing: false, syncResult: null, reducedMotion: false };
 const values = [];
+let timings = 0;
+let loops = 0;
 function hook(init) {
   const index = cursor++;
   return hooks[index] ??= init();
@@ -45,8 +47,8 @@ const reanimated = {
   cancelAnimation(shared) { shared.animation = null; },
   useAnimatedStyle: style => style,
   Easing: { linear: x => x },
-  withTiming: (target, { duration }) => ({ target, duration }),
-  withRepeat: animation => ({ ...animation, repeat: true }),
+  withTiming: (target, { duration }) => { timings++; return { target, duration }; },
+  withRepeat: animation => { loops++; return { ...animation, repeat: true }; },
 };
 function advance(ms) {
   for (const value of values) {
@@ -60,7 +62,7 @@ function advance(ms) {
 }
 const context = { Provider: 'PageScrollProvider' };
 const dependencies = {
-  react, 'react/jsx-runtime': { jsx, jsxs },
+  react, 'react/jsx-runtime': { Fragment, jsx, jsxs },
   'react-native': { Platform: { OS: 'android' }, View: 'View', Text: 'Text', StyleSheet: { create: styles => styles } },
   'react-native-reanimated': reanimated,
   'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
@@ -78,19 +80,26 @@ function find(element, predicate) {
     if (found) return found;
   }
 }
-function render(next = {}, passes = 2) {
+function renderScreen(next = {}, props = {}, passes = 2) {
   learning = { ...learning, ...next };
-  let tree;
+  let tree, iconViews;
   // A second render reflects any state update scheduled by an effect.
   for (let pass = 0; pass < passes; pass++) {
     cursor = 0;
     effects = [];
-    tree = exports.Screen({ title: '今日', tab: true, resource: 'jw', children: null });
+    tree = exports.Screen({ title: '今日', tab: true, resource: 'jw', children: null, ...props });
+    const body = refreshButton(tree)?.props.children;
+    iconViews = body?.type(body.props).props.children;
     effects.forEach(effect => effect());
   }
-  const button = find(tree, element => element.type === exports.Tap && element.props.label.includes('同步'));
+  return { tree, iconViews };
+}
+const refreshButton = tree => find(tree, element => element.type === exports.Tap && element.props.label.includes('同步'));
+function render(next = {}, passes = 2) {
+  const { tree, iconViews } = renderScreen(next, {}, passes);
+  const button = refreshButton(tree);
   assert.ok(button, 'refresh button remains available');
-  const [icon, result] = button.props.children;
+  const [icon, result] = iconViews;
   return { label: button.props.label, status: find(tree, element => element.props.accessibilityLiveRegion === 'polite').props.children, press: button.props.onPress, icon: icon.props.style, result: result.props.style, feedback: result.props.children, pull: find(tree, element => element.type === context.Provider).props.value };
 }
 for (let attempt = 0; attempt < 2; attempt++) {
@@ -116,6 +125,13 @@ for (let attempt = 0; attempt < 2; attempt++) {
   assert.equal(idle.icon().transform[0].rotate, '0deg');
   assert.equal(idle.icon().opacity, 1);
 }
+const pulled = render();
+pulled.pull.rotation.set(90);
+assert.equal(pulled.icon().transform[0].rotate, '90deg', 'the visible icon follows the pull gesture');
+const scheduled = render({ refreshing: true });
+assert.equal(scheduled.icon().transform[0].rotate, '90deg', 'refresh begins at the current pull angle');
+advance(425);
+assert.equal(scheduled.icon().transform[0].rotate, '270deg', 'a refresh started without a toolbar press still spins');
 const reduced = render({ refreshing: true, reducedMotion: true });
 advance(425);
 assert.equal(reduced.icon().transform[0].rotate, '0deg');
@@ -129,5 +145,18 @@ const failed = render({ syncResult: 'error', data: { ...learning.data, message }
 assert.equal(failed.status, '');
 assert.equal(failed.label, '同步失败，重新同步');
 assert.equal(failed.feedback.props.name, 'alert-circle-outline');
+
+for (const [props, data] of [
+  [{ allowRefresh: false }, learning.data],
+  [{}, { ...learning.data, authenticated: false }],
+]) {
+  hooks.length = 0;
+  timings = loops = 0;
+  for (const [refreshing, syncResult] of [[true, null], [false, 'success'], [true, null], [false, 'error']]) {
+    const { tree } = renderScreen({ data, refreshing, syncResult, reducedMotion: false }, props);
+    assert.equal(refreshButton(tree), undefined);
+  }
+  assert.deepEqual({ loops, timings }, { loops: 0, timings: 0 }, 'a hidden button schedules no refresh animation');
+}
 
 console.log('Refresh feedback selfcheck passed');
