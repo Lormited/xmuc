@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { AccessibilityInfo, AppState } from 'react-native';
 import { historyDate, type AttendanceResult, type Method } from './learning-model';
 import { todoView, type Credentials, type GlobalSettings } from './learning';
-import { schoolLearning, schoolRemindersAvailable, setSchoolReminders, requestReminderAccess, syncSchoolReminders, syncExamReminders, syncClassReminders, refreshAttendanceNotices } from './school-reminder-device';
+import { schoolLearning, schoolRemindersAvailable, setSchoolReminders, requestReminderAccess, syncSchoolReminders, syncExamReminders, syncClassReminders } from './school-reminder-device';
 import { demoSnapshot, type DemoMode } from './demo';
 import { schoolScheduleView } from './schedule';
 import { showSystemToast } from './system-toast';
@@ -50,27 +50,32 @@ function useSchoolData(demo: boolean) {
     });
   }, [demo, learning]);
   useEffect(() => {
-    if (!schoolRemindersAvailable || !data.ready) return;
-    void syncSchoolReminders().catch(() => {});
-  }, [data.ready, data.account?.lntId, data.authenticated, data.loggingIn, data.schedule]);
-  useEffect(() => {
-    if (!data.ready) return;
-    void syncExamReminders();
-  }, [data.ready, data.account?.lntId, data.loggingIn, data.exams]);
-  useEffect(() => {
-    if (!data.ready) return;
-    void syncClassReminders();
-  }, [data.ready, data.account?.lntId, data.loggingIn, data.schedule]);
-  useEffect(() => {
-    if (!data.ready) return;
-    const subscription = AppState.addEventListener('change', status => {
-      if (status !== 'active') return;
-      if (!demo) void refreshAttendanceNotices();
-      void syncExamReminders();
-      void syncClassReminders();
+    let previous = learning.getSnapshot();
+    let accountTransition = previous.loggingIn;
+    return learning.subscribe(() => {
+      const current = learning.getSnapshot();
+      if (current.loggingIn) {
+        accountTransition = true;
+        return;
+      }
+      if (!current.ready || current.metadataRestoreFailed || current.reminderCleanupFailed) return;
+      const before = previous;
+      const resumed = accountTransition;
+      previous = current;
+      accountTransition = false;
+      // The first restored snapshot is already represented by persisted native work.
+      if (!before.ready || before.metadataRestoreFailed) return;
+      const ownerChanged = before.account?.lntId !== current.account?.lntId;
+      const timetableChanged = before.schedule !== current.schedule;
+      const attendanceOwnerChanged = resumed || ownerChanged || before.authenticated !== current.authenticated;
+      if (schoolRemindersAvailable && current.reminders && (attendanceOwnerChanged || timetableChanged)) {
+        void syncSchoolReminders(attendanceOwnerChanged ? undefined : before.schedule).catch(() => {});
+      }
+      if (current.examReminders && (ownerChanged ||
+        before.exams !== current.exams && JSON.stringify(before.exams) !== JSON.stringify(current.exams))) void syncExamReminders();
+      if (current.classReminders && (ownerChanged || timetableChanged)) void syncClassReminders(ownerChanged ? undefined : before.schedule);
     });
-    return () => subscription.remove();
-  }, [demo, data.ready]);
+  }, [learning]);
   return data;
 }
 

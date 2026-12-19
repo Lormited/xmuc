@@ -1,5 +1,5 @@
 import { Platform } from 'react-native';
-import { classReminderPlan } from './schedule';
+import { classReminderPlan, type SchoolSchedule } from './schedule';
 import type { LearningSnapshot } from './learning';
 import { logRuntime } from './runtime-logger';
 import { createScheduledReminderQueue, prepareReminderChannel, reminderChannels } from './scheduled-reminder-queue';
@@ -8,15 +8,18 @@ const { id: channelId, name: channelName } = reminderChannels.class;
 const { serialize, settleAccount: settleClassAccount } = createScheduledReminderQueue(channelId);
 export { settleClassAccount };
 
-export function syncClassReminders(getSnapshot: () => LearningSnapshot) {
+export function syncClassReminders(getSnapshot: () => LearningSnapshot, previousSchedule?: SchoolSchedule | null) {
   if (Platform.OS !== 'android') return Promise.resolve(false);
   return serialize(async () => {
-    const api = await import('expo-notifications');
     const snapshot = getSnapshot();
     if (!snapshot.ready || snapshot.metadataRestoreFailed || snapshot.loggingIn) return false;
     const { account, schedule, classReminders, classReminderMinutes } = snapshot;
     const accountId = account?.lntId ?? null;
-    const plan = classReminderPlan(classReminders ? accountId : null, schedule, classReminderMinutes, Date.now());
+    const now = Date.now();
+    const plan = classReminderPlan(classReminders ? accountId : null, schedule, classReminderMinutes, now);
+    if (previousSchedule !== undefined && classReminders &&
+      JSON.stringify(plan) === JSON.stringify(classReminderPlan(accountId, previousSchedule, classReminderMinutes, now))) return true;
+    const api = await import('expo-notifications');
     const permitted = await prepareReminderChannel(api, channelId, channelName, classReminders, false);
     const desired = new Map(plan.map(item => {
       const room = item.rooms.join('、');
@@ -45,10 +48,6 @@ export function syncClassReminders(getSnapshot: () => LearningSnapshot) {
         },
         trigger: { type: api.SchedulableTriggerInputTypes.DATE, date: item.at, channelId },
       });
-    }
-    for (const item of await api.getPresentedNotificationsAsync()) {
-      const { identifier, content: { data } } = item.request;
-      if (identifier.startsWith(channelId + ':') && data?.accountId !== accountId) await api.dismissNotificationAsync(identifier);
     }
     return !classReminders || !!permitted;
   }).catch(error => { void logRuntime('notification', 'failed', error); return false; });

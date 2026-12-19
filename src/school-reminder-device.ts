@@ -4,12 +4,12 @@ import { moveAsync } from 'expo-file-system/legacy';
 import { Alert, Linking, Platform } from 'react-native';
 import { methodLabel, type Rollcall } from './learning-model';
 import { createLearning, type Account } from './learning';
-import { nextReminderWindow } from './schedule';
+import { nextReminderWindow, type SchoolSchedule } from './schedule';
 import { schoolDevice } from './school-device';
 import { settleExamAccount, syncExamReminders as syncExams } from './exam-notifications';
 import { settleClassAccount, syncClassReminders as syncClasses } from './class-notifications';
 import { logRuntime } from './runtime-logger';
-import { prepareReminderChannel, reminderChannels, type ReminderKind } from './scheduled-reminder-queue';
+import { createReminderQueue, prepareReminderChannel, reminderChannels, type ReminderKind } from './scheduled-reminder-queue';
 
 type JobData = { token: string };
 type NativeJob = {
@@ -30,23 +30,19 @@ export function isBatteryOptimizationExempt() {
   try { return job?.isBatteryOptimizationExempt?.() === true; }
   catch { return false; }
 }
-let foregroundAttendanceAccount: Account | null = null;
 export const schoolLearning = createLearning(schoolDevice, Date.now,
-  account => running?.scope?.valid() === true || foregroundAttendanceAccount === account, stopSchoolReminders, settleReminderAccount);
+  () => running?.scope?.valid() === true, stopSchoolReminders, settleReminderAccount);
 export const syncExamReminders = () => syncExams(schoolLearning.getSnapshot);
-export const syncClassReminders = () => syncClasses(schoolLearning.getSnapshot);
+export const syncClassReminders = (previousSchedule?: SchoolSchedule | null) => syncClasses(schoolLearning.getSnapshot, previousSchedule);
 const file = (id: number) => new File(Paths.document, `school-reminders-${id}.json`);
 const temporaryFile = (id: number) => new File(Paths.document, `school-reminders-${id}.tmp`);
 const notifications = () => import('expo-notifications');
-let pending = Promise.resolve();
+const notices = createReminderQueue();
+// Native cancellation must be able to revoke a token while a post awaits acknowledgement.
+const scheduling = createReminderQueue();
 let running: { token: string; stop(): void; task: Promise<void>;
   scope?: { start: number; end: number; valid(): boolean } } | undefined;
 
-function serialize<Result>(work: () => Promise<Result>): Promise<Result> {
-  const task = pending.then(work);
-  pending = task.then(() => {}, () => {});
-  return task;
-}
 function currentAccount() {
   const { ready, account, authenticated, loggingIn } = schoolLearning.getSnapshot();
   return ready && authenticated && !loggingIn ? account : null;
@@ -117,75 +113,56 @@ async function reconcileAttendanceNotices() {
   if (!snapshot.ready || snapshot.metadataRestoreFailed || snapshot.loggingIn) return;
   const { account, rollcalls, rollcallsAt, attendance, pendingAttendance } = snapshot;
   const active = new Set(rollcalls.map(item => item.id));
-  await dismissAttendanceNotices((id, rollcallId) => id !== account?.lntId
-    || Object.hasOwn(attendance, rollcallId) || Object.hasOwn(pendingAttendance, rollcallId)
-    || rollcallsAt !== null && !active.has(rollcallId));
+  await dismissAttendanceNotices((id, rollcallId) => id === account?.lntId &&
+    (Object.hasOwn(attendance, rollcallId) || Object.hasOwn(pendingAttendance, rollcallId)
+      || rollcallsAt !== null && !active.has(rollcallId)));
 }
 
 if (schoolRemindersAvailable) {
   let previous = schoolLearning.getSnapshot();
   schoolLearning.subscribe(() => {
     const current = schoolLearning.getSnapshot();
-    const changed = previous.ready !== current.ready || previous.loggingIn !== current.loggingIn
-      || previous.metadataRestoreFailed !== current.metadataRestoreFailed
-      || previous.account !== current.account
-      || (!running?.scope?.valid() && foregroundAttendanceAccount !== current.account && previous.rollcalls !== current.rollcalls)
-      || previous.attendance !== current.attendance || previous.pendingAttendance !== current.pendingAttendance;
+    const before = previous;
     previous = current;
-    if (changed && current.ready && !current.metadataRestoreFailed && !current.loggingIn) {
-      void serialize(reconcileAttendanceNotices).catch(error => { void logRuntime('notification', 'failed', error); });
+    if (!before.ready || before.metadataRestoreFailed || before.loggingIn ||
+      current.metadataRestoreFailed || current.loggingIn || before.account?.lntId !== current.account?.lntId) return;
+    if (before.rollcalls !== current.rollcalls || before.attendance !== current.attendance ||
+      before.pendingAttendance !== current.pendingAttendance) {
+      void notices.serialize(reconcileAttendanceNotices).catch(error => { void logRuntime('notification', 'failed', error); });
     }
   });
 }
 
-export async function refreshAttendanceNotices() {
-  const account = currentAccount();
-  if (!schoolRemindersAvailable || !account || foregroundAttendanceAccount || running?.scope?.valid()
-    || schoolLearning.getSnapshot().refreshing) return;
-  try {
-    const api = await notifications();
-    const valid = () => currentAccount()?.lntId === account.lntId && !running?.scope?.valid();
-    const presented = await api.getPresentedNotificationsAsync();
-    if (!valid() || foregroundAttendanceAccount || schoolLearning.getSnapshot().refreshing || !presented.some(({ request }) => request.identifier.startsWith(`${channelId}:${account.lntId}:`))) return;
-    // The ordinary batch already defers its activity read to an active reminder read.
-    foregroundAttendanceAccount = account;
-    try {
-      await schoolLearning.refreshPendingRollcalls(account, new AbortController().signal, valid);
-      await serialize(reconcileAttendanceNotices);
-    } finally {
-      foregroundAttendanceAccount = null;
-    }
-  } catch (error) {
-    void logRuntime('notification', 'failed', error);
-  }
-}
-
 async function settleReminderAccount(accountId?: number | null) {
   if (Platform.OS !== 'android') return;
-  const attendance = accountId === undefined ? pending : serialize(() => dismissAttendanceNotices(id => id !== accountId));
-  const results = await Promise.allSettled([attendance, settleExamAccount(accountId), settleClassAccount(accountId)]);
+  const attendance = accountId === undefined ? notices.settled() : notices.serialize(() => dismissAttendanceNotices(id => id !== accountId));
+  const results = await Promise.allSettled([scheduling.settled(), attendance, settleExamAccount(accountId), settleClassAccount(accountId)]);
   if (results.some(result => result.status === 'rejected')) throw Error('CLEANUP_FAILED');
 }
 
-export function syncSchoolReminders() {
-  if (!schoolRemindersAvailable) return Promise.resolve(false);
-  if (running?.scope && !running.scope.valid()) {
-    running.stop();
-    void job?.cancel().catch(error => { void logRuntime('background-job-work', 'failed', error); });
-  }
-  return serialize(async () => {
-    const { account, reminders: enabled } = schoolLearning.getSnapshot();
-    try {
-      const allowed = enabled && !!currentAccount() && await permitted();
-      const accountId = currentAccount()?.lntId;
-      const scope = running?.scope;
-      const window = allowed && scope?.valid() ? nextReminderWindow(schoolLearning.getSnapshot().schedule, Date.now()) : null;
-      if (!window || window.start !== scope?.start || window.end !== scope.end) {
-        running?.stop();
-        await schedule(allowed && accountId === account?.lntId);
-      }
-    } finally {
-      await reconcileAttendanceNotices();
+export function syncSchoolReminders(previousSchedule?: SchoolSchedule | null) {
+  if (!job) return Promise.resolve(false);
+  const { reminders: enabled } = schoolLearning.getSnapshot();
+  if (!enabled || (running?.scope && !running.scope.valid())) running?.stop();
+  return scheduling.serialize(async () => {
+    if (!enabled) {
+      await job.cancel();
+      return false;
+    }
+    if (previousSchedule !== undefined) {
+      const now = Date.now();
+      const previous = nextReminderWindow(previousSchedule, now);
+      const next = nextReminderWindow(schoolLearning.getSnapshot().schedule, now);
+      if (previous?.start === next?.start && previous?.end === next?.end) return enabled;
+    }
+    const account = currentAccount();
+    const allowed = !!account && await permitted();
+    if (!schoolLearning.getSnapshot().reminders || account?.lntId !== currentAccount()?.lntId) return enabled;
+    const scope = running?.scope;
+    const window = allowed && scope?.valid() ? nextReminderWindow(schoolLearning.getSnapshot().schedule, Date.now()) : null;
+    if (!window || window.start !== scope?.start || window.end !== scope.end) {
+      running?.stop();
+      await schedule(allowed);
     }
     return enabled;
   }).catch(error => {
@@ -205,9 +182,9 @@ export async function setSchoolReminders(enabled: boolean) {
 export async function stopSchoolReminders(id: number) {
   if (schoolLearning.getSnapshot().account?.lntId === id) {
     running?.stop();
-    await job?.cancel().catch(error => { void logRuntime('background-job-work', 'failed', error); });
+    await scheduling.serialize(async () => { await job?.cancel(); }).catch(error => { void logRuntime('background-job-work', 'failed', error); });
   }
-  await pending;
+  await notices.settled();
 }
 
 function wait(ms: number, signal: AbortSignal) {
@@ -232,7 +209,7 @@ async function notifyRollcalls(job: NativeJob, token: string, account: Account, 
   for (const { id, courseId, title, method } of rollcalls) {
     if (!valid()) return;
     if (sent.has(id)) continue;
-    await serialize(async () => {
+    await notices.serialize(async () => {
       if (!valid() || !await permitted() || !valid() || !schoolLearning.canNotifyRollcall(id)) return;
       const course = schoolLearning.getSnapshot().courses.find(course => String(course.id) === courseId)?.name ?? title ?? '课程';
       try {
@@ -262,7 +239,7 @@ export function runSchoolReminderJob(token: string): Promise<void> {
     let deadline: ReturnType<typeof setTimeout> | undefined;
     try {
       await previous?.task;
-      await untilAborted(pending, signal);
+      await untilAborted(Promise.all([scheduling.settled(), notices.settled()]), signal);
       if (!active()) return null;
       if (!await schoolLearning.restore()) throw Error('LEARNING_RESTORE');
       const account = currentAccount();
@@ -280,9 +257,8 @@ export function runSchoolReminderJob(token: string): Promise<void> {
         let delay = pollInterval;
         try {
           const rollcalls = await untilAborted(schoolLearning.refreshPendingRollcalls(account, signal, valid), signal);
-          if (rollcalls && valid()) {
-            await untilAborted(serialize(reconcileAttendanceNotices), signal);
-            if (rollcalls.length) await untilAborted(notifyRollcalls(job, token, account, rollcalls, sent, window.end, valid), signal);
+          if (rollcalls?.length && valid()) {
+            await untilAborted(notifyRollcalls(job, token, account, rollcalls, sent, window.end, valid), signal);
           }
         } catch (error) {
           void logRuntime('background-job-work', 'failed', error);

@@ -36,10 +36,6 @@ export function syncExamReminders(getSnapshot: () => LearningSnapshot) {
         trigger: { type: api.SchedulableTriggerInputTypes.DATE, date: item.at, channelId },
       });
     });
-    for (const item of await api.getPresentedNotificationsAsync()) {
-      const { identifier, content: { data } } = item.request;
-      if (identifier.startsWith(channelId + ':') && data?.accountId !== accountId) await api.dismissNotificationAsync(identifier);
-    }
     return !examReminders || !!permitted;
   }).catch(error => { void logRuntime('notification', 'failed', error); return false; });
 }
