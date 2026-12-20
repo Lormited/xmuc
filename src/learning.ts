@@ -490,10 +490,10 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
     return { ...empty, ...saved, ...settings, exams, accounts, account: account ?? selected, authenticated: !!account && !!saved,
       reminderCleanupFailed: !!data.reminderCleanupFailed, message };
   }
-  async function publishAccount(data: Awaited<ReturnType<SchoolDevice['load']>>, version: number, homeRefreshAt: Date | null = null) {
+  async function publishAccount(data: Awaited<ReturnType<SchoolDevice['load']>>, version: number, homeRefreshAt: Date | null = null, cleanupReminders = true) {
     if (!current(version)) return;
     const snapshot = accountSnapshot(data);
-    const cleaned = await cleanReminderOwner(snapshot.account?.lntId ?? null);
+    const cleaned = !cleanupReminders || await cleanReminderOwner(snapshot.account?.lntId ?? null);
     if (!current(version)) return;
     const reminderCleanupFailed = snapshot.reminderCleanupFailed || !cleaned;
     attendanceNeedsSave = false;
@@ -508,7 +508,7 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
     const version = generation;
     const attempt = (async () => {
       try {
-        await publishAccount(await device.load(), version);
+        await publishAccount(await device.load(), version, null, retryCleanup);
         return current(version);
       } catch {
         if (current(version)) {

@@ -27,15 +27,20 @@ export async function prepareReminderChannel(api: Notifications, id: string, nam
   return !!channel && channel.importance !== api.AndroidImportance.NONE;
 }
 
-export function createScheduledReminderQueue(channelId: string) {
+export function createReminderQueue() {
   let pending = Promise.resolve();
   function serialize<T>(work: () => Promise<T>): Promise<T> {
     const task = pending.then(work);
     pending = task.then(() => {}, () => {});
     return task;
   }
+  return { serialize, settled: () => pending };
+}
+
+export function createScheduledReminderQueue(channelId: string) {
+  const { serialize, settled } = createReminderQueue();
   function settleAccount(target?: number | null | number[]) {
-    if (target === undefined || Platform.OS !== 'android') return pending;
+    if (target === undefined || Platform.OS !== 'android') return settled();
     return serialize(async () => {
       const api = await import('expo-notifications');
       for (const item of await api.getAllScheduledNotificationsAsync()) {

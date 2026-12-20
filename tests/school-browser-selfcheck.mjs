@@ -2070,7 +2070,6 @@ function pages(f, { development = true, reminders = null } = {}) {
     './demo': demo, './schedule': schedule, './learning': learningViews, './system-toast': systemToast,
     './school-reminder-device': { schoolLearning: f.learning, schoolRemindersAvailable: reminders !== null, requestReminderAccess: kind => f.requestReminderAccess?.(kind) ?? Promise.resolve(true), syncClassReminders: f.syncClassReminders ?? (async () => true), syncExamReminders: f.syncExamReminders ?? (async () => true),
       syncSchoolReminders: reminders?.sync ?? (async () => reminders),
-      refreshAttendanceNotices: f.refreshAttendanceNotices ?? (async () => {}),
       setSchoolReminders: reminders?.set },
   }, { Date: TodoDate,
     setTimeout(callback, delay) {
@@ -2657,8 +2656,7 @@ test('settings read battery exemption once per focus and after returning from sy
 test('notification settings show background permission guidance until the battery exemption is granted', async () => {
   const f = fixture();
   await f.learning.restore();
-  let opened = 0, syncs = 0, attendanceChecks = 0;
-  f.refreshAttendanceNotices = async () => { attendanceChecks++; };
+  let opened = 0, syncs = 0;
   f.openApplicationSettings = () => { opened++; };
   f.syncExamReminders = f.syncClassReminders = async () => { syncs++; return true; };
   const app = pages(f, { reminders: { set: enabled => f.learning.setSettings({ reminders: enabled }) } });
@@ -2666,7 +2664,7 @@ test('notification settings show background permission guidance until the batter
   const setting = () => app.find(app.settings(), props => props?.title === '签到提醒').props.trailing;
   const details = () => app.find(app.settings(), props => props?.action === '打开系统设置');
   const reminderListeners = [...app.todoClock.listeners];
-  assert.equal(reminderListeners.length, 1);
+  assert.equal(reminderListeners.length, 0);
   app.settings();
   const unfocus = app.focusSettings();
   assert.equal(setting().props.value, false);
@@ -2690,12 +2688,11 @@ test('notification settings show background permission guidance until the batter
   app.render();
   assert.equal(setting().props.value, false);
   assert.ok(details());
-  assert.equal(app.todoClock.listeners.size, 2);
+  assert.equal(app.todoClock.listeners.size, 1);
   f.batteryExempt = true;
   app.todoClock.emit('background');
   assert.ok(details());
   app.todoClock.emit('active');
-  assert.equal(attendanceChecks, 1);
   assert.equal(details(), undefined);
   setting().props.onValueChange(true);
   await tick(); app.render();
@@ -2708,8 +2705,7 @@ test('notification settings show background permission guidance until the batter
   assert.deepEqual([...app.todoClock.listeners], reminderListeners);
   const previousSyncs = syncs;
   app.todoClock.emit('active');
-  assert.equal(syncs, previousSyncs + 2, 'exam and class reminders still sync after leaving settings');
-  assert.equal(attendanceChecks, 3, 'foreground attendance checks share the reminder listener');
+  assert.equal(syncs, previousSyncs);
   f.batteryExempt = true;
   app.settings();
   const leave = app.focusSettings();
@@ -2728,11 +2724,15 @@ test('the reminder toggle owns its sync without a second Provider effect', async
     return sync();
   } } });
   const context = app.render(); app.runStartupEffects(); await tick();
-  assert.equal(syncs, 1);
+  assert.equal(syncs, 0);
   assert.equal(await context.changeSchoolReminders(true), true);
   app.render(); app.runStartupEffects(); await tick();
-  assert.equal(syncs, 2);
+  assert.equal(syncs, 1);
   assert.equal(f.learning.getSnapshot().reminders, true);
+  assert.equal(await context.changeSchoolReminders(false), true);
+  app.render(); app.runStartupEffects(); await tick();
+  assert.equal(syncs, 2);
+  assert.equal(f.learning.getSnapshot().reminders, false);
 });
 
 test('course cards and bottom-tab changes vibrate once; style choices retain their original feedback', async () => {
@@ -4873,10 +4873,9 @@ test('T39 profile prevents changes and private log access while keeping the exit
   assert.equal(switchDemo(app, '关闭').data.account.lntId, recoveryAccount.lntId);
 });
 
-test('T39 foreground keeps demo day and replans local reminders without checking school attendance', async () => {
+test('foreground keeps the demo day and leaves reminders alone', async () => {
   const f = await boundFixture();
-  let reads = 0, syncs = 0;
-  f.refreshAttendanceNotices = async () => { reads++; };
+  let syncs = 0;
   f.syncClassReminders = f.syncExamReminders = async () => { syncs++; return true; };
   await f.learning.restore();
   await f.learning.setSettings({ developerModeUnlocked: true, developerMode: true });
@@ -4887,7 +4886,7 @@ test('T39 foreground keeps demo day and replans local reminders without checking
   const calls = f.calls.length;
   switchDemo(app, '示例数据');
   app.runStartupEffects();
-  assert.equal(app.todoClock.listeners.size, 1);
+  assert.equal(app.todoClock.listeners.size, 0);
   app.schedulePage();
   const leave = app.focusSchedule();
   app.todoClock.emit('background');
@@ -4895,16 +4894,15 @@ test('T39 foreground keeps demo day and replans local reminders without checking
   app.todoClock.emit('active');
   app.render();
   leave();
-  assert.equal(reads, 0);
-  assert.equal(syncs, before + 2);
+  assert.equal(syncs, before);
   assert.equal(f.calls.length, calls);
   assert.equal(app.schedulePage().props.title, '第 15 周');
   assert.ok(app.find(app.today(), props => props?.todo?.deadline === '今天 23:59'));
   switchDemo(app, '关闭');
   app.runStartupEffects();
   app.todoClock.emit('active');
-  assert.equal(reads, 1);
-  assert.equal(syncs, before + 4);
+  assert.equal(syncs, before);
+  assert.equal(f.calls.length, calls);
 });
 
 test('API 识别 IDS 凭据 POST 返回的明确拒绝', async () => {

@@ -30,7 +30,7 @@ function load(path, dependencies, globals = {}) {
 
 function schoolFixture(files = new Map(), accountId = 41, rows = [lesson('course', '10:00', '10:50')], reminderApi, nativeJob = !reminderApi, androidVersion = 36) {
   let now = monday(9), current = 'job-1', onStop;
-  const scheduled = [], finished = [], notices = [], dismissed = [], calls = [], timers = new Map(), presented = [];
+  const cancellations = [], scheduled = [], finished = [], notices = [], dismissed = [], calls = [], timers = new Map(), presented = [];
   const runtimeRecords = [], alerts = [];
   const account = { lntId: accountId, studentNumber: '0041', name: '个人信息' };
   const courses = [{ id: 1, course_code: 'course', name: '学校课程', semester_id: 1 }];
@@ -45,14 +45,23 @@ function schoolFixture(files = new Map(), accountId = 41, rows = [lesson('course
     delete() { fixture.deleteFile(this.uri); }
   }
   const pending = { rollcall_id: 81, course_id: 1, is_number: true, course_title: '隐私课程' };
-  const job = { async schedule(at) { if (fixture.scheduleFailure) throw Error('JOB_SCHEDULE private-account'); scheduled.push(at); }, async cancel() { if (fixture.cancelFailure) throw Error('JOB_CANCEL private-account'); current = null; },
+  const job = { async schedule(at) {
+    await fixture.scheduleJob(at);
+    scheduled.push(at);
+  }, async cancel() {
+    cancellations.push(current);
+    await fixture.cancelJob();
+    current = null;
+  },
     async finish(token, at) { finished.push([token, at]); }, isCurrent: token => token === current,
     post: (token, endAt, rollcallId, owner, course, method) =>
       fixture.post(token, `school-attendance:${owner}:${rollcallId}`, endAt, rollcallId, owner, course, method),
     isBatteryOptimizationExempt: () => fixture.batteryExempt?.(),
     addListener(_event, listener) { onStop = listener; return { remove() { onStop = undefined; } }; } };
   let examCache = null;
-  const fixture = { files, scheduled, finished, notices, dismissed, calls, runtimeRecords, alerts, settingsOpened: 0, account, presented, permission: true, isCurrent: job.isCurrent,
+  const fixture = { files, cancellations, scheduled, finished, notices, dismissed, calls, runtimeRecords, alerts, settingsOpened: 0, account, presented, permission: true, isCurrent: job.isCurrent,
+    async scheduleJob() { if (fixture.scheduleFailure) throw Error('JOB_SCHEDULE private-account'); },
+    async cancelJob() { if (fixture.cancelFailure) throw Error('JOB_CANCEL private-account'); },
     readFile: uri => files.get(uri),
     deleteFile: uri => files.delete(uri),
     async dismissNotice(identifier) { dismissed.push(identifier); },
@@ -91,7 +100,7 @@ function schoolFixture(files = new Map(), accountId = 41, rows = [lesson('course
   };
   const device = { load: () => fixture.loadLearning(),
     async save(value, firstExams) { await fixture.saveLearning(value); examCache = firstExams ?? examCache; },
-    readExams: async (_owner, term) => ({ term: exams.examTermCode(term), rows: [] }),
+    readExams: async (owner, term) => fixture.readExams?.(owner, term) ?? { term: exams.examTermCode(term), rows: [] },
     saveExams: async (owner, value) => { assert.equal(owner.lntId, accountId); examCache = value; },
     saveSettings: patch => fixture.saveSettings(patch),
     openSession: (system, credentials) => fixture.openSession(system, credentials),
@@ -558,47 +567,17 @@ test('a pending activity is dismissed only after a successful poll confirms its 
   assert.deepEqual(fixture.dismissed, [], 'system dismissal failure remains retryable');
   fixture.dismissNotice = dismiss;
   await fixture.advance(monday(10, 5));
-  assert.deepEqual(fixture.dismissed, [identifier], 'an unchanged successful poll retries dismissal');
-  assert.deepEqual(fixture.schoolLearning.getSnapshot().rollcalls, []);
-  assert.equal(fixture.notices.length, 1);
+  assert.deepEqual(fixture.dismissed, [], 'an unchanged poll does not rescan notifications');
   fixture.stop();
   await running;
+  assert.equal(await fixture.schoolLearning.refresh(), true);
+  await flush();
+  assert.deepEqual(fixture.dismissed, [identifier], 'an accepted ordinary activity list can dismiss the notice');
+  assert.deepEqual(fixture.schoolLearning.getSnapshot().rollcalls, []);
+  assert.equal(fixture.notices.length, 1);
 });
 
-test('foreground rechecks a presented activity outside its polling window', async () => {
-  const fixture = schoolFixture();
-  await fixture.schoolLearning.restore();
-  await fixture.setSchoolReminders(true);
-  await fixture.advance(monday(10));
-  const task = fixture.runSchoolReminderJob('job-1');
-  await flush();
-  const identifier = 'school-attendance:41:81';
-  fixture.presented.push({ request: { identifier, content: { data: { source: 'school', accountId: 41, rollcallId: '81' } } } });
-  await fixture.refreshAttendanceNotices();
-  assert.equal(fixture.calls.length, 1, 'foreground shares the active Job rather than starting another read');
-  await fixture.advance(monday(11));
-  await task;
-  assert.deepEqual(fixture.dismissed, []);
-  fixture.read = async () => { throw Error('synthetic read failure'); };
-  await fixture.refreshAttendanceNotices();
-  assert.deepEqual(fixture.dismissed, []);
-  let confirm;
-  fixture.read = () => new Promise(resolve => { confirm = resolve; });
-  const clearing = fixture.refreshAttendanceNotices();
-  await flush();
-  assert.equal(typeof confirm, 'function');
-  const concurrentCheck = fixture.refreshAttendanceNotices();
-  const ordinary = fixture.schoolLearning.refresh();
-  await flush();
-  assert.equal(fixture.calls.filter(([action]) => action === 'rollcalls').length, 3, 'manual refresh defers to the existing foreground attendance read');
-  confirm({ rollcalls: [] });
-  await Promise.all([clearing, concurrentCheck, ordinary]);
-  assert.deepEqual(fixture.dismissed, [identifier]);
-  await fixture.refreshAttendanceNotices();
-  assert.equal(fixture.calls.filter(([action]) => action === 'rollcalls').length, 3, 'no further reads once the notice has gone');
-});
-
-test('foreground entry during an unfinished ordinary batch uses its activity result', async () => {
+test('ordinary refresh dismisses a notice only after committing its activity result', async () => {
   const fixture = schoolFixture();
   await fixture.schoolLearning.restore();
   await fixture.schoolLearning.refreshPendingRollcalls(fixture.account, new AbortController().signal, () => true);
@@ -612,8 +591,7 @@ test('foreground entry during an unfinished ordinary batch uses its activity res
   assert.equal(typeof finishTerm, 'function');
   assert.equal(fixture.schoolLearning.getSnapshot().refreshing, true);
   assert.equal(fixture.calls.filter(([action]) => action === 'rollcalls').length, 2);
-  await fixture.refreshAttendanceNotices();
-  assert.equal(fixture.calls.filter(([action]) => action === 'rollcalls').length, 2);
+  assert.deepEqual(fixture.dismissed, [], 'the notice stays until the batch publishes');
   finishTerm({ semesters: [{ id: 1, name: '本学期', is_active: true }] });
   await ordinary;
   await flush();
@@ -840,6 +818,77 @@ test('a timetable refresh replaces the Job only if the current window changes', 
   }
 });
 
+test('disabling aborts a running query and cancels the native Job once', async () => {
+  const fixture = schoolFixture();
+  await fixture.setSchoolReminders(true);
+  await fixture.advance(monday(10));
+  const response = Promise.withResolvers();
+  fixture.read = () => response.promise;
+  const running = fixture.runSchoolReminderJob('job-1');
+  await flush();
+  try {
+    assert.equal(await fixture.setSchoolReminders(false), true);
+    assert.equal(fixture.calls[0][2].aborted, true);
+    assert.deepEqual(fixture.cancellations, ['job-1']);
+  } finally {
+    response.resolve({ rollcalls: [] });
+    fixture.stop();
+    await running;
+  }
+});
+
+test('disabling waits out an in-flight native schedule and leaves no Job', async () => {
+  const fixture = schoolFixture(), enteredSchedule = Promise.withResolvers(), release = Promise.withResolvers();
+  let pendingAt;
+  fixture.scheduleJob = async at => {
+    enteredSchedule.resolve();
+    await release.promise;
+    pendingAt = at;
+  };
+  fixture.cancelJob = async () => { pendingAt = undefined; };
+  const enabling = fixture.setSchoolReminders(true);
+  await enteredSchedule.promise;
+  const disabling = fixture.setSchoolReminders(false);
+  await flush();
+  assert.equal(fixture.schoolLearning.getSnapshot().reminders, false);
+  assert.deepEqual(fixture.cancellations, []);
+  release.resolve();
+  assert.deepEqual(await Promise.all([enabling, disabling]), [true, true]);
+  assert.deepEqual(fixture.cancellations, ['job-1']);
+  assert.equal(pendingAt, undefined);
+});
+
+for (const fails of [false, true]) {
+  test(`rapid re-enable keeps the new Job when in-flight cancellation ${fails ? 'fails' : 'succeeds'}`, async () => {
+    const fixture = schoolFixture(), cancelling = Promise.withResolvers(), release = Promise.withResolvers();
+    let pendingAt;
+    const operations = [];
+    fixture.scheduleJob = async at => { operations.push('schedule'); pendingAt = at; };
+    fixture.cancelJob = async () => {
+      cancelling.resolve();
+      await release.promise;
+      operations.push('cancel');
+      if (fails) throw Error('JOB_CANCEL');
+      pendingAt = undefined;
+    };
+    await fixture.setSchoolReminders(true);
+    const disabling = fixture.setSchoolReminders(false);
+    const cancelled = fails ? assert.rejects(disabling, /JOB_CANCEL/) : disabling;
+    await cancelling.promise;
+    const enabling = fixture.setSchoolReminders(true);
+    await flush();
+    assert.equal(fixture.schoolLearning.getSnapshot().reminders, true);
+    assert.deepEqual(operations, ['schedule']);
+    release.resolve();
+    await cancelled;
+    assert.equal(await enabling, true);
+    assert.deepEqual(operations, ['schedule', 'cancel', 'schedule']);
+    assert.equal(pendingAt, monday(9, 50));
+    assert.equal(fixture.cancellations.length, 1);
+    assert.equal(fixture.runtimeRecords.some(([action, result]) => action === 'background-job-work' && result === 'failed'), fails);
+  });
+}
+
 test('permission refusal prevents jobs and disabling stops an in-flight read and survives restart', async () => {
   const fixture = schoolFixture();
   await fixture.schoolLearning.restore();
@@ -868,7 +917,7 @@ test('permission refusal prevents jobs and disabling stops an in-flight read and
   assert.deepEqual(restarted.finished, [['job-1', null]]);
 });
 
-test('a cold sync dismisses only presented attendance notifications from other accounts', async () => {
+test('attendance scheduling does not reconcile presented notifications', async () => {
   const fixture = schoolFixture();
   await fixture.schoolLearning.restore();
   const notice = (identifier, data) => ({ request: { identifier, content: { data } } });
@@ -882,11 +931,11 @@ test('a cold sync dismisses only presented attendance notifications from other a
   fixture.files.set('school-reminders-41.json', JSON.stringify({ accountId: 41, sent: ['81'] }));
   const settings = fixture.files.get('settings');
   await fixture.syncSchoolReminders();
-  assert.deepEqual(fixture.dismissed, ['school-attendance:42:81']);
+  assert.deepEqual(fixture.dismissed, []);
   assert.equal(fixture.files.has('school-reminders-41.json'), true);
   assert.equal(fixture.files.get('settings'), settings);
   await fixture.syncSchoolReminders();
-  assert.deepEqual(fixture.dismissed, ['school-attendance:42:81']);
+  assert.deepEqual(fixture.dismissed, []);
 });
 
 test('unreadable account metadata preserves attendance notifications until ownership is restored', async () => {
@@ -1370,7 +1419,7 @@ for (const action of ['switch', 'logout', 'login', 'cancel-login', 'failed-login
   });
 }
 
-async function foregroundFixture(rows = [], { examCache = null, attendance = false, androidVersion = 36 } = {}) {
+async function foregroundFixture(rows = [], { examCache = null, attendance = false, androidVersion = 36, restoredSettings } = {}) {
   const reads = [], planned = new Map(), shown = new Map();
   const api = {
     AndroidImportance: { DEFAULT: 3, NONE: 0 }, AndroidNotificationVisibility: { PRIVATE: 0 },
@@ -1384,12 +1433,26 @@ async function foregroundFixture(rows = [], { examCache = null, attendance = fal
     dismissNotificationAsync: async id => { shown.delete(id); },
   };
   const fixture = schoolFixture(new Map(), 41, rows, api, attendance, androidVersion);
+  if (restoredSettings) {
+    fixture.files.set('settings', JSON.stringify({ ...learning.defaultSettings(), ...restoredSettings }));
+    for (const kind of ['school-exam', 'school-class']) {
+      const identifier = kind + ':41:persisted';
+      planned.set(identifier, { identifier, content: { data: { accountId: 41 } } });
+    }
+  }
   const other = await schoolFixture(new Map(), 42, []).loadLearning();
   const loadAccount = fixture.loadLearning;
   const accounts = [fixture.account, other.account];
-  fixture.loadLearning = async () => ({ ...await loadAccount(), accounts, exams: examCache });
-  fixture.selectAccount = async () => ({ ...other, accounts, settings: (await loadAccount()).settings });
-  await fixture.schoolLearning.restore();
+  let selectedId = fixture.account.lntId;
+  fixture.loadLearning = async () => {
+    const initial = await loadAccount();
+    return selectedId === other.account.lntId ? { ...other, accounts, settings: initial.settings } : { ...initial, accounts, exams: initial.exams ?? examCache };
+  };
+  fixture.selectAccount = async id => {
+    selectedId = id;
+    return fixture.loadLearning();
+  };
+  if (!restoredSettings) await fixture.schoolLearning.restore();
   const listeners = new Set();
   const toasts = [];
   const states = [];
@@ -1420,8 +1483,10 @@ async function foregroundFixture(rows = [], { examCache = null, attendance = fal
   }
   const context = render();
   await flush();
-  reads.length = 0;
-  return { fixture, api, reads, planned, shown, toasts, context, render,
+  render();
+  await flush();
+  const startupReads = reads.splice(0);
+  return { fixture, api, reads, startupReads, planned, shown, toasts, context, render,
     active: () => { for (const listener of listeners) listener('active'); } };
 }
 
@@ -1518,31 +1583,82 @@ test('each reminder queue rechecks permission when authorization changes during 
   }
 });
 
-test('T39 ordinary foreground sync schedules the real exam and class during demo', async () => {
+test('cold startup refreshes school data and keeps valid persisted reminder work', async () => {
   const examCache = { term: '2026-2027-1', rows: [{
-    id: 'real-exam', course: '学校考试', date: '2026-11-16', time: '14:00-16:00', room: 'B101', startAt: monday(14),
+    id: 'exam', course: 'Synthetic exam', date: '2026-11-16', time: '14:00-16:00', room: 'B101', startAt: monday(14),
   }] };
-  const f = await foregroundFixture([lesson('course', '10:00', '10:50')], { examCache });
-  assert.equal(await f.context.setSettings({ examReminders: true, examOffsets: [60] }), true);
-  assert.equal(await f.context.setSettings({ classReminders: true, classReminderMinutes: 10 }), true);
-  assert.equal(f.planned.size, 2);
-  f.context.setDemo('sample');
-  const context = f.render();
-  await flush();
-  assert.equal(context.demo, true);
-  assert.notEqual(context.data.account.lntId, 41);
-  f.planned.clear();
-  assert.equal(f.planned.size, 0);
-  f.fixture.calls.length = 0;
+  const f = await foregroundFixture([lesson('course', '10:00', '10:50')], {
+    examCache, attendance: true, restoredSettings: { reminders: true, examReminders: true, classReminders: true, refreshSchedule: true },
+  });
+  assert.equal(f.fixture.calls.filter(([action]) => action === 'rollcalls').length, 1);
+  assert.equal(f.fixture.calls.filter(([action]) => action === 'jwSchedule').length, 1);
+  assert.deepEqual(f.fixture.scheduled, []);
+  assert.deepEqual(f.fixture.cancellations, []);
+  assert.deepEqual([...f.planned.keys()], ['school-exam:41:persisted', 'school-class:41:persisted']);
+  assert.equal(f.startupReads.filter(read => read === 'scheduled').length, 0);
+  assert.equal(f.startupReads.filter(read => read === 'presented').length, 1, 'only the accepted activity list checks current notices');
+});
 
-  f.active();
+test('timetable refresh updates class and Job times, and exam refresh updates only the exam alarm', async () => {
+  const exam = { id: 'exam', course: 'Synthetic exam', date: '2026-11-16', time: '14:00-16:00', room: 'B101', startAt: monday(14) };
+  const term = '2026-2027-1';
+  const f = await foregroundFixture([lesson('course', '10:00', '10:50')], {
+    examCache: { term, rows: [exam] }, attendance: true,
+  });
+  await f.context.changeSchoolReminders(true);
+  await f.context.setSettings({ examReminders: true, examOffsets: [60], classReminders: true, refreshSchedule: true });
+  const alarms = () => [...f.planned.values()].map(item => [item.content.data.source, item.trigger.date]).sort();
+  assert.deepEqual(alarms(), [['school-class', monday(9, 50)], ['school-exam', monday(13)]]);
+  f.fixture.scheduleRows = [lesson('course', '11:00', '11:50')];
+  f.reads.length = 0;
+  assert.equal(await f.fixture.schoolLearning.refresh(), true);
   await flush();
-  assert.deepEqual([...f.planned.values()].map(({ content, trigger }) =>
-    [content.data.source, content.data.accountId, trigger.date]).sort(), [
-    ['school-class', 41, monday(9, 50)],
-    ['school-exam', 41, monday(13)],
-  ]);
-  assert.deepEqual(f.fixture.calls, []);
+  assert.deepEqual(f.fixture.scheduled, [monday(9, 50), monday(10, 50)]);
+  assert.deepEqual(alarms(), [['school-class', monday(10, 50)], ['school-exam', monday(13)]]);
+  assert.equal(f.reads.filter(read => read === 'scheduled').length, 1);
+
+  f.fixture.readExams = async () => ({ term, rows: [{ ...exam, time: '15:00-17:00', startAt: monday(15) }] });
+  f.reads.length = 0;
+  assert.equal(await f.context.refreshExams(), true);
+  await flush();
+  assert.deepEqual(f.fixture.scheduled, [monday(9, 50), monday(10, 50)]);
+  assert.deepEqual(alarms(), [['school-class', monday(10, 50)], ['school-exam', monday(14)]]);
+  assert.deepEqual(f.reads, ['scheduled']);
+  f.reads.length = 0;
+  assert.equal(await f.context.refreshExams(), true);
+  await flush();
+  assert.deepEqual(f.reads, [], 'an equivalent exam arrangement keeps the existing alarm');
+});
+
+test('ordinary foreground leaves school requests, the native Job and notifications alone', async () => {
+  const examCache = { term: '2026-2027-1', rows: [{
+    id: 'real-exam', course: 'Synthetic exam', date: '2026-11-16', time: '14:00-16:00', room: 'B101', startAt: monday(14),
+  }] };
+  const f = await foregroundFixture([lesson('course', '10:00', '10:50')], { examCache, attendance: true });
+  for (const enabled of [false, true]) {
+    assert.equal(await f.context.changeSchoolReminders(enabled), true);
+    assert.equal(await f.context.setSettings({ examReminders: enabled, examOffsets: [60] }), true);
+    assert.equal(await f.context.setSettings({ classReminders: enabled, classReminderMinutes: 10 }), true);
+    const identifier = 'school-attendance:41:81';
+    f.shown.set(identifier, { request: { identifier, content: { data: { source: 'school', accountId: 41, rollcallId: '81' } } } });
+    f.fixture.calls.length = 0;
+    f.reads.length = 0;
+    const scheduled = [...f.fixture.scheduled];
+    const planned = [...f.planned.values()];
+    for (const mode of [null, 'sample']) {
+      f.context.setDemo(mode);
+      f.render();
+      f.active();
+      await flush();
+      assert.deepEqual(f.reads, []);
+      assert.deepEqual(f.fixture.calls, []);
+      assert.deepEqual(f.fixture.scheduled, scheduled);
+      assert.deepEqual([...f.planned.values()], planned);
+      assert.equal(f.shown.has(identifier), true);
+    }
+    f.context.setDemo(null);
+    f.render();
+  }
 });
 
 function delayNextPermission(api) {
@@ -1556,28 +1672,18 @@ function delayNextPermission(api) {
 }
 
 for (const disable of [false, true]) {
-  test(`foreground class alarm is ${disable ? 'cancelled' : 'scheduled'} before its deadline while exam permission is pending`, async () => {
+  test(`class settings can ${disable ? 'cancel' : 'schedule'} a reminder while exam permission is pending`, async () => {
     const f = await foregroundFixture([lesson('course', '10:00', '10:50')]);
     const deadline = monday(9, 50);
-    assert.equal(await f.context.setSettings({ classReminders: true, classReminderMinutes: 10 }), true);
-    const [alarm] = f.planned.values();
-    assert.equal(alarm.trigger.date, deadline);
-    if (!disable) await f.api.cancelScheduledNotificationAsync(alarm.identifier);
-
+    if (disable) assert.equal(await f.context.setSettings({ classReminders: true }), true);
     const gate = delayNextPermission(f.api);
     const exam = f.context.changeExamReminders(true);
     await flush();
     await f.fixture.advance(deadline - 1000);
-    f.active();
-    await flush();
-    const disabled = disable && f.context.setSettings({ classReminders: false });
-    await flush();
-    const due = [...f.planned.values()].filter(item => item.trigger.date === deadline);
-    await f.fixture.advance(deadline + 1000);
+    assert.equal(await f.context.setSettings({ classReminders: !disable }), true);
+    assert.deepEqual([...f.planned.values()].map(item => item.trigger.date), disable ? [] : [deadline]);
     gate.resolve({ granted: true });
     assert.equal(await exam, true);
-    if (disable) assert.equal(await disabled, true);
-    assert.deepEqual(due.map(item => item.identifier), disable ? [] : [alarm.identifier]);
   });
 }
 
@@ -1637,12 +1743,40 @@ test('removing another account clears its notices and lets the current backgroun
   }
 });
 
-test('switching accounts drains the foreground pass and lists fresh reminders before publishing the next account', async () => {
+test('removing another account does not wait for the current Job registration', async () => {
+  const f = await foregroundFixture([lesson('course', '10:00', '10:50')], { attendance: true });
+  const { fixture } = f;
+  fixture.removeAccount = async ids => {
+    const data = await fixture.loadLearning();
+    return { ...data, accounts: data.accounts.filter(account => !ids.includes(account.lntId)) };
+  };
+  const registering = Promise.withResolvers(), release = Promise.withResolvers();
+  fixture.scheduleJob = async () => {
+    registering.resolve();
+    await release.promise;
+  };
+  const enabling = f.context.changeSchoolReminders(true);
+  await registering.promise;
+  let removed;
+  const removing = f.context.logout([42]).then(result => { removed = result; });
+  try {
+    await flush();
+    assert.equal(removed, true);
+    assert.equal(fixture.schoolLearning.getSnapshot().account.lntId, 41);
+    assert.deepEqual(fixture.cancellations, []);
+  } finally {
+    release.resolve();
+    await Promise.all([enabling, removing]);
+  }
+  assert.deepEqual(fixture.scheduled, [monday(9, 50)]);
+});
+
+test('switching accounts drains in-flight exam planning before cleaning the old account', async () => {
   const f = await foregroundFixture();
   assert.equal(await f.context.changeExamReminders(true), true);
   f.reads.length = 0;
   const gate = delayNextPermission(f.api);
-  f.active();
+  const scheduling = f.fixture.syncExamReminders();
   await flush();
   let selected = false;
   const select = f.fixture.selectAccount;
@@ -1660,80 +1794,50 @@ test('switching accounts drains the foreground pass and lists fresh reminders be
   assert.equal(selected, false);
   gate.resolve({ granted: true });
   assert.equal(await switching, true);
+  await scheduling;
+  await flush();
   assert.equal(f.fixture.schoolLearning.getSnapshot().account.lntId, 42);
   assert.deepEqual([...f.planned.keys()], ['unrelated:41:old']);
   assert.deepEqual([...f.shown.keys()], ['unrelated:41:old']);
   assert.equal(f.reads.filter(read => read === 'scheduled').length, 4);
 });
 
-for (const entry of ['foreground', 'account switch']) {
-  test(`a transient scheduled listing failure during ${entry} leaves only one channel to retry`, async () => {
+for (const failure of ['list', 'cancel']) {
+  test(`a failed exam ${failure} preserves the explicit account cleanup retry`, async () => {
     const f = await foregroundFixture();
     for (const kind of ['school-exam', 'school-class']) {
-      const request = noticeRequest(kind, 40);
+      const request = noticeRequest(kind, 41);
       f.planned.set(request.identifier, request);
       f.shown.set(request.identifier, { request });
     }
     const list = f.api.getAllScheduledNotificationsAsync;
-    f.api.getAllScheduledNotificationsAsync = async () => {
-      f.api.getAllScheduledNotificationsAsync = list;
-      throw Error('native listing temporarily unavailable');
-    };
-    if (entry === 'account switch') {
-      assert.equal(await f.context.selectAccount(42), false);
-      assert.equal(f.fixture.schoolLearning.getSnapshot().reminderCleanupFailed, true);
+    const cancel = f.api.cancelScheduledNotificationAsync;
+    if (failure === 'list') {
+      f.api.getAllScheduledNotificationsAsync = async () => {
+        f.api.getAllScheduledNotificationsAsync = list;
+        throw Error('native listing temporarily unavailable');
+      };
     } else {
-      f.active();
-      await flush();
+      f.api.cancelScheduledNotificationAsync = async id => {
+        if (id.startsWith('school-exam:')) throw Error('native cancellation temporarily unavailable');
+        await cancel(id);
+      };
     }
-    assert.equal(f.planned.size, 1);
-    assert.deepEqual([...f.shown.keys()], [...f.planned.keys()]);
+    assert.equal(await f.context.selectAccount(42), false);
+    assert.equal(f.fixture.schoolLearning.getSnapshot().account.lntId, 42);
+    assert.equal(f.fixture.schoolLearning.getSnapshot().reminderCleanupFailed, true);
+    assert.deepEqual([...f.planned.keys()], ['school-exam:41:old']);
+    assert.deepEqual([...f.shown.keys()], ['school-exam:41:old']);
+    f.api.cancelScheduledNotificationAsync = cancel;
     f.active();
     await flush();
+    assert.equal(f.planned.size, 1);
+    assert.equal(f.shown.size, 1);
+    assert.equal(await f.context.logout(), true);
     assert.equal(f.planned.size, 0);
     assert.equal(f.shown.size, 0);
   });
 }
-
-test('a failed exam cancellation leaves class cleanup running and the next foreground retries from fresh lists', async () => {
-  const f = await foregroundFixture();
-  const exam = noticeRequest('school-exam', 40), lesson = noticeRequest('school-class', 40);
-  for (const request of [exam, lesson]) {
-    f.planned.set(request.identifier, request);
-    f.shown.set(request.identifier, { request });
-  }
-  const cancel = f.api.cancelScheduledNotificationAsync;
-  f.api.cancelScheduledNotificationAsync = async id => {
-    if (id === exam.identifier) throw Error('native cancellation');
-    await cancel(id);
-  };
-  f.active();
-  await flush();
-  assert.deepEqual([...f.planned.keys()], [exam.identifier]);
-  assert.deepEqual([...f.shown.keys()], [exam.identifier]);
-  f.api.cancelScheduledNotificationAsync = cancel;
-  f.active();
-  await flush();
-  assert.deepEqual([...f.planned.keys()], []);
-  assert.deepEqual([...f.shown.keys()], []);
-});
-
-test('overlapping foreground events clean up a new delivery after an exam permission lookup fails', async () => {
-  const f = await foregroundFixture();
-  assert.equal(await f.context.changeExamReminders(true), true);
-  const gate = delayNextPermission(f.api);
-  f.active();
-  await flush();
-
-  const exam = noticeRequest('school-exam', 40), lesson = noticeRequest('school-class', 40);
-  for (const request of [exam, lesson]) f.shown.set(request.identifier, { request });
-  f.active();
-  await flush();
-  assert.deepEqual([...f.shown.keys()], [exam.identifier]);
-  gate.reject(Error('permission lookup failed'));
-  await flush();
-  assert.equal(f.shown.size, 0);
-});
 
 test('test delivery registers the channel before checking permission and preserves the baseline refusal on channel-less API 24/25', async () => {
   const calls = [];
@@ -1938,6 +2042,7 @@ test('class reminders schedule each future arrangement across weeks and reconcil
   assert.equal(delivered.size, 2, 'disabling preserves displayed class reminders');
   snapshot = { ...snapshot, classReminders: true };
   snapshot = { ...snapshot, account: { lntId: 42 } };
+  await notifications.settleClassAccount(42);
   await sync();
   assert.ok(notices().every(item => item.content.data.accountId === 42));
   assert.equal(delivered.size, 0, 'old delivered progress is dismissed after account selection commits');
