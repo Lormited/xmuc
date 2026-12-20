@@ -58,7 +58,7 @@ function useSchoolData(demo: boolean) {
         accountTransition = true;
         return;
       }
-      if (!current.ready || current.metadataRestoreFailed || current.reminderCleanupFailed) return;
+      if (!current.ready || current.metadataRestoreFailed || (accountTransition && current.reminderCleanupFailed)) return;
       const before = previous;
       const resumed = accountTransition;
       previous = current;

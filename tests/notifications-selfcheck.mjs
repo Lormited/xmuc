@@ -1630,6 +1630,22 @@ test('timetable refresh updates class and Job times, and exam refresh updates on
   assert.deepEqual(f.reads, [], 'an equivalent exam arrangement keeps the existing alarm');
 });
 
+test('equivalent timetable refreshes keep the newest class reminder while the earlier sync is pending', async () => {
+  const f = await foregroundFixture([lesson('course', '10:00', '10:50')]);
+  assert.equal(await f.context.setSettings({ classReminders: true, refreshSchedule: true }), true);
+  const times = () => [...f.planned.values()].map(item => item.trigger.date);
+  assert.deepEqual(times(), [monday(9, 50)]);
+
+  const permission = delayNextPermission(f.api);
+  f.fixture.scheduleRows = [lesson('course', '11:00', '11:50')];
+  assert.equal(await f.fixture.schoolLearning.refresh(), true);
+  await flush();
+  assert.equal(await f.fixture.schoolLearning.refresh(), true);
+  permission.resolve({ granted: true });
+  await flush();
+  assert.deepEqual(times(), [monday(10, 50)]);
+});
+
 test('ordinary foreground leaves school requests, the native Job and notifications alone', async () => {
   const examCache = { term: '2026-2027-1', rows: [{
     id: 'real-exam', course: 'Synthetic exam', date: '2026-11-16', time: '14:00-16:00', room: 'B101', startAt: monday(14),
@@ -1741,6 +1757,32 @@ test('removing another account clears its notices and lets the current backgroun
     fixture.stop();
     await running;
   }
+});
+
+test('a failed cleanup for another account leaves current class and attendance planning active', async () => {
+  const f = await foregroundFixture([lesson('course', '10:00', '10:50')], { attendance: true });
+  f.fixture.removeAccount = async ids => {
+    const data = await f.fixture.loadLearning();
+    return { ...data, accounts: data.accounts.filter(account => !ids.includes(account.lntId)) };
+  };
+  assert.equal(await f.context.changeSchoolReminders(true), true);
+  assert.equal(await f.context.setSettings({ classReminders: true, refreshSchedule: true }), true);
+  const other = noticeRequest('school-class', 42);
+  f.shown.set(other.identifier, { request: other });
+  const dismiss = f.api.dismissNotificationAsync;
+  f.api.dismissNotificationAsync = async id => {
+    if (id === other.identifier) throw Error('native dismissal temporarily unavailable');
+    await dismiss(id);
+  };
+
+  assert.equal(await f.context.logout([42]), false);
+  assert.equal(f.fixture.schoolLearning.getSnapshot().reminderCleanupFailed, true);
+  f.fixture.scheduleRows = [lesson('course', '11:00', '11:50')];
+  assert.equal(await f.fixture.schoolLearning.refresh(), true);
+  await flush();
+  assert.deepEqual(f.fixture.scheduled, [monday(9, 50), monday(10, 50)]);
+  assert.deepEqual([...f.planned.values()].map(item => item.trigger.date), [monday(10, 50)]);
+  assert.equal(f.shown.has(other.identifier), true);
 });
 
 test('removing another account does not wait for the current Job registration', async () => {

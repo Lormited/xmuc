@@ -38,7 +38,7 @@ export function syncClassReminders(getSnapshot: () => LearningSnapshot, previous
     for (const { item, room, body } of desired.values()) {
       const latest = getSnapshot();
       if (!permitted || latest.account?.lntId !== accountId || !latest.classReminders
-        || latest.classReminderMinutes !== classReminderMinutes || latest.schedule !== schedule) break;
+        || latest.classReminderMinutes !== classReminderMinutes) break;
       if (item.at <= Date.now() && !replacements.has(item.identifier)) continue;
       await api.scheduleNotificationAsync({
         identifier: item.identifier,
