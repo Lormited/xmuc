@@ -1025,8 +1025,10 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
         cleanupFailed = !!data.reminderCleanupFailed || failedIds.length > 0;
         const ownerCleanupFailed = pending?.ownerCleanupFailed ?? state.reminderCleanupFailed;
         otherReminderCleanup = cleanupFailed ? { ids: failedIds, dataFailed: !!data.reminderCleanupFailed, ownerCleanupFailed } : undefined;
-        publish({ accounts: data.accounts, reminderCleanupFailed: cleanupFailed || ownerCleanupFailed,
-          ...(cleanupFailed ? { message: reminderCleanupFailure } : state.message === failure ? { message: null } : {}) });
+        const reminderCleanupFailed = cleanupFailed || ownerCleanupFailed;
+        const clearError = state.message === failure || (!reminderCleanupFailed && state.message === reminderCleanupFailure);
+        publish({ accounts: data.accounts, reminderCleanupFailed,
+          message: cleanupFailed ? reminderCleanupFailure : clearError ? null : state.message });
       }
       if (cleanupFailed) {
         void logRuntime('account-switch', 'failed', Error('CLEANUP_FAILED'), Date.now() - started);

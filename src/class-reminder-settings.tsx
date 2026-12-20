@@ -12,17 +12,20 @@ export function ClassReminderSettingsRows() {
   const pendingMinutes = useRef<number | null>(null);
   const [changing, setChanging] = useState(false);
   const [retry, setRetry] = useState<Partial<GlobalSettings> | null>(null);
-  const request = useRef(0);
+  const requests = useRef({ submitted: 0, feedback: 0 });
   async function save(change: Partial<GlobalSettings>, retrying = false) {
-    let version: number | undefined;
+    const request = requests.current;
+    const version = ++request.submitted;
+    function updateRetry(patch: Partial<GlobalSettings> | null) {
+      if (version < request.feedback) return;
+      request.feedback = version;
+      setRetry(patch);
+    }
     const ok = await setSettings(change, {
       skipUnchangedMinutes: !retrying,
-      onSave: () => {
-        version = ++request.current;
-        setRetry(null);
-      },
+      onSave: () => updateRetry(null),
     });
-    if (version === request.current) setRetry(ok === false ? change : null);
+    if (ok === false) updateRetry(change);
   }
   function takeMinutes() {
     const minutes = pendingMinutes.current;
