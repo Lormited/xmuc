@@ -1691,6 +1691,86 @@ function noticeRequest(kind, accountId) {
   return { identifier: kind + ':' + accountId + ':old', content: { data: { accountId } } };
 }
 
+test('removing another account clears its notices and lets the current background poll deliver', async () => {
+  const f = await foregroundFixture([lesson('course', '10:00', '10:50')], { attendance: true });
+  const { fixture } = f;
+  fixture.removeAccount = async ids => {
+    const data = await fixture.loadLearning();
+    return { ...data, accounts: data.accounts.filter(account => !ids.includes(account.lntId)) };
+  };
+  assert.equal(await fixture.setSchoolReminders(true), true);
+  await fixture.advance(monday(10));
+  const view = f.render();
+  const week = view.currentScheduleWeek === 9 ? 10 : 9;
+  view.selectWeek(week);
+  assert.equal(f.render().week, week);
+  fixture.calls.length = 0;
+  const reading = Promise.withResolvers();
+  const activities = await fixture.read();
+  fixture.read = () => reading.promise;
+  const running = fixture.startJob('job-1');
+  await flush();
+  const kept = [], planned = [];
+  for (const id of [41, 42, 44]) {
+    const attendance = { identifier: `school-attendance:${id}:81`, content: { data: { accountId: id, source: 'school', rollcallId: '81' } } };
+    f.shown.set(attendance.identifier, { request: attendance });
+    if (id !== 42) kept.push(attendance.identifier);
+    for (const kind of ['school-exam', 'school-class']) {
+      const request = noticeRequest(kind, id);
+      f.planned.set(request.identifier, request);
+      f.shown.set(request.identifier, { request });
+      if (id !== 42) { kept.push(request.identifier); planned.push(request.identifier); }
+    }
+  }
+  try {
+    const poll = fixture.calls.find(([action]) => action === 'rollcalls');
+    assert.ok(poll?.[2]);
+    assert.equal(await f.context.logout([42]), true);
+    assert.equal(f.render().week, week);
+    assert.deepEqual([...f.planned.keys()], planned);
+    assert.deepEqual([...f.shown.keys()], kept);
+    assert.equal(poll[2].aborted, false);
+    assert.equal(fixture.isCurrent('job-1'), true);
+    assert.deepEqual(fixture.scheduled, [monday(9, 50)]);
+    reading.resolve(activities);
+    await flush();
+    assert.deepEqual(fixture.notices, ['school-attendance:41:81']);
+    assert.equal(fixture.calls.length, 1);
+  } finally {
+    reading.resolve(activities);
+    fixture.stop();
+    await running;
+  }
+});
+
+test('removing another account does not wait for the current Job registration', async () => {
+  const f = await foregroundFixture([lesson('course', '10:00', '10:50')], { attendance: true });
+  const { fixture } = f;
+  fixture.removeAccount = async ids => {
+    const data = await fixture.loadLearning();
+    return { ...data, accounts: data.accounts.filter(account => !ids.includes(account.lntId)) };
+  };
+  const registering = Promise.withResolvers(), release = Promise.withResolvers();
+  fixture.scheduleJob = async () => {
+    registering.resolve();
+    await release.promise;
+  };
+  const enabling = f.context.changeSchoolReminders(true);
+  await registering.promise;
+  let removed;
+  const removing = f.context.logout([42]).then(result => { removed = result; });
+  try {
+    await flush();
+    assert.equal(removed, true);
+    assert.equal(fixture.schoolLearning.getSnapshot().account.lntId, 41);
+    assert.deepEqual(fixture.cancellations, []);
+  } finally {
+    release.resolve();
+    await Promise.all([enabling, removing]);
+  }
+  assert.deepEqual(fixture.scheduled, [monday(9, 50)]);
+});
+
 test('switching accounts drains in-flight exam planning before cleaning the old account', async () => {
   const f = await foregroundFixture();
   assert.equal(await f.context.changeExamReminders(true), true);

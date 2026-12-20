@@ -424,6 +424,129 @@ test('batch logout removes only selected accounts and selects the first survivor
     assert.equal(snapshot.showWeekends, true);
   }
 });
+
+test('removing other accounts leaves current refresh, attendance and attachment requests in flight', async () => {
+  const upload = { reference_id: 11, name: '作业.pdf', size: 3, type: 'document', allow_download: true, status: 'ready' };
+  const rollcall = { id: '81', courseId: '3', method: 'number', title: '学校签到', time: '' };
+  const f = await boundFixture(learningFixture({ rollcalls: [rollcall], todos: [{ ...todo, detail: { description: '', uploads: [upload] } }] }));
+  const data = envelope(f);
+  const other = { ...recoveryAccount, lntId: 43, studentNumber: '004343' };
+  data.accounts.push({ account: other, learning: learningFixture({ account: other }), session: null });
+  f.files.set(cacheName, JSON.stringify(data));
+  await f.learning.restore();
+  const gate = deferred();
+  f.handler = async (url, options) => {
+    if (options.method === 'PUT') { await gate.promise; return response(url, { success: true }); }
+    if (url.endsWith('/blob')) { await gate.promise; return response(url, 'abc', 200, 'application/octet-stream'); }
+    if (url.includes('/todos')) { await gate.promise; return response(url, { todo_list: [] }, 200, 'application/json', [['Set-Cookie', 'session=still-current; Path=/']]); }
+  };
+
+  const work = Promise.allSettled([
+    f.learning.submitNumber('81', '0007'),
+    f.learning.readHomeworkUpload('homework:3:7', '42', 11),
+    f.learning.refresh(),
+  ]);
+  await tick();
+  assert.equal(f.calls.filter(call => call.options.method === 'PUT' || /\/blob$|\/todos/.test(call.url)).length, 3);
+  const removing = f.learning.logout([43]);
+  await tick();
+  gate.resolve();
+  const [answer, attachment, refresh] = await work;
+  assert.equal(await removing, true);
+  assert.equal(answer.value?.result, 'success');
+  assert.deepEqual(attachment, { status: 'fulfilled', value: new Uint8Array([97, 98, 99]) });
+  assert.deepEqual(refresh, { status: 'fulfilled', value: true });
+  assert.ok(f.calls.filter(call => /\/blob$|\/todos|\/rollcall/.test(call.url)).every(call => requestCookie(call).includes('session=')));
+  assert.equal(f.calls.filter(call => call.url.includes('/todos')).length, 1);
+  assert.equal(f.calls.some(call => call.url === lntRoot || call.url === JW_APP || call.url.startsWith(casLogin)), false);
+
+  const reopened = fixture(new Map(f.files));
+  await reopened.learning.restore();
+  assert.deepEqual(Array.from(reopened.learning.getSnapshot().accounts), [recoveryAccount]);
+  assert.equal(reopened.learning.getSnapshot().account.lntId, 42);
+  assert.deepEqual(reopened.learning.getSnapshot().todos, []);
+  assert.equal(reopened.learning.getSnapshot().attendance['81'], 'success');
+  assert.equal(savedSession(reopened).lnt.cookies.find(cookie => cookie.key === 'session').value, 'still-current');
+  assert.deepEqual(savedSession(reopened).jw, data.accounts[0].session.jw);
+});
+
+test('removing other accounts commits one batch between in-flight and queued writes', async () => {
+  for (const failRemoval of [false, true]) {
+    const f = await boundFixture();
+    const data = envelope(f);
+    for (const id of [43, 44, 45]) {
+      const account = { ...recoveryAccount, lntId: id, studentNumber: String(id) };
+      data.accounts.push({ account, learning: learningFixture({ account }), session: { ...data.accounts[0].session, account } });
+    }
+    data.settings.showWeekends = true;
+    f.files.set(cacheName, JSON.stringify(data));
+    for (const id of [42, 43, 44, 45]) f.files.set(`school-reminders-${id}.json`, '{}');
+    f.files.set('school-reminders-44.tmp', '{}');
+    await f.learning.restore();
+
+    const gate = deferred(), started = deferred(), attempts = [];
+    f.moveGate = gate;
+    f.beforeMove = () => {
+      const pending = JSON.parse(f.files.get('school-learning.tmp'));
+      attempts.push(pending);
+      f.failMove = failRemoval && attempts.length === 2;
+      started.resolve();
+    };
+    const saving = f.schoolDevice.save(learningFixture({ todos: [] }));
+    await started.promise;
+    const removing = f.learning.logout([43, 44, 43]);
+    const queued = f.schoolDevice.saveSettings({ autoCheckUpdates: false });
+    gate.resolve();
+    const [saved, removed, settings] = await Promise.allSettled([saving, removing, queued]);
+    assert.equal(saved.status, 'fulfilled');
+    assert.deepEqual(removed, { status: 'fulfilled', value: !failRemoval });
+    assert.equal(settings.status, 'fulfilled');
+    assert.deepEqual(attempts.map(cache => cache.accounts.map(entry => entry.account.lntId)), [
+      [42, 43, 44, 45], [42, 45], failRemoval ? [42, 43, 44, 45] : [42, 45],
+    ]);
+    assert.equal(f.cacheMoves.length, failRemoval ? 2 : 3);
+    assert.equal(f.files.has('school-learning.tmp'), false);
+    for (const name of ['school-reminders-43.json', 'school-reminders-44.json', 'school-reminders-44.tmp']) {
+      assert.equal(f.files.has(name), failRemoval);
+    }
+    assert.equal(f.files.has('school-reminders-42.json'), true);
+    assert.equal(f.files.has('school-reminders-45.json'), true);
+
+    const reopened = fixture(new Map(f.files));
+    await reopened.learning.restore();
+    const snapshot = reopened.learning.getSnapshot();
+    assert.equal(snapshot.account.lntId, 42);
+    assert.deepEqual(snapshot.todos, []);
+    assert.equal(snapshot.showWeekends, true);
+    assert.equal(snapshot.autoCheckUpdates, false);
+    const expected = data.accounts.slice(failRemoval ? 1 : 3);
+    assert.deepEqual(envelope(reopened).accounts.slice(1), expected);
+    assert.deepEqual(Array.from(f.learning.getSnapshot().accounts, item => item.lntId), [42, ...expected.map(entry => entry.account.lntId)]);
+  }
+});
+
+test('failed reminder cleanup preserves committed other-account removal for retry', async () => {
+  const f = await boundFixture();
+  const data = envelope(f);
+  const other = { ...recoveryAccount, lntId: 43, studentNumber: '004343' };
+  data.accounts.push({ account: other, learning: learningFixture({ account: other }), session: null });
+  f.files.set(cacheName, JSON.stringify(data));
+  const reminder = 'school-reminders-43.json';
+  f.files.set(reminder, '{}');
+  await f.learning.restore();
+  f.failDelete = reminder;
+
+  assert.equal(await f.learning.logout([43]), false);
+  assert.equal(f.learning.getSnapshot().reminderCleanupFailed, true);
+  assert.equal(f.learning.getSnapshot().account.lntId, 42);
+  assert.deepEqual(Array.from(f.learning.getSnapshot().accounts), [recoveryAccount]);
+  assert.equal(f.files.has(reminder), true);
+  f.failDelete = null;
+  assert.equal(await f.learning.logout(), true);
+  assert.equal(f.learning.getSnapshot().account.lntId, 42);
+  assert.equal(f.files.has(reminder), false);
+  assert.equal(f.cacheMoves.length, 1);
+});
 test('account selection and removal publish the committed cache even if the next disk read fails', async () => {
   for (const removing of [false, true]) {
     const data = JSON.parse(cacheEnvelope(learningFixture()));

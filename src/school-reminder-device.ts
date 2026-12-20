@@ -9,7 +9,7 @@ import { schoolDevice } from './school-device';
 import { settleExamAccount, syncExamReminders as syncExams } from './exam-notifications';
 import { settleClassAccount, syncClassReminders as syncClasses } from './class-notifications';
 import { logRuntime } from './runtime-logger';
-import { createReminderQueue, prepareReminderChannel, reminderChannels, type ReminderKind } from './scheduled-reminder-queue';
+import { createReminderQueue, matchesReminderCleanup, prepareReminderChannel, reminderChannels, type ReminderKind } from './scheduled-reminder-queue';
 
 type JobData = { token: string };
 type NativeJob = {
@@ -133,10 +133,12 @@ if (schoolRemindersAvailable) {
   });
 }
 
-async function settleReminderAccount(accountId?: number | null) {
+async function settleReminderAccount(target?: number | null | number[]) {
   if (Platform.OS !== 'android') return;
-  const attendance = accountId === undefined ? notices.settled() : notices.serialize(() => dismissAttendanceNotices(id => id !== accountId));
-  const results = await Promise.allSettled([scheduling.settled(), attendance, settleExamAccount(accountId), settleClassAccount(accountId)]);
+  const attendance = target === undefined ? notices.settled()
+    : notices.serialize(() => dismissAttendanceNotices(id => matchesReminderCleanup(target, id)));
+  const registration = Array.isArray(target) ? undefined : scheduling.settled();
+  const results = await Promise.allSettled([registration, attendance, settleExamAccount(target), settleClassAccount(target)]);
   if (results.some(result => result.status === 'rejected')) throw Error('CLEANUP_FAILED');
 }
 

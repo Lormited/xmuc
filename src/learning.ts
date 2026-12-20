@@ -90,7 +90,7 @@ export type SchoolDevice = {
   bindSessions(credentials: Credentials, sessions: SchoolSessions, retainSession?: keyof SchoolSessions): Promise<{ learning: unknown; account: Account; accounts: Account[]; settings: GlobalSettings; exams?: ExamCache | null }>;
   load(): Promise<{ learning: unknown; account: Account | null; selected: Account | null; accounts: Account[]; settings: GlobalSettings; reminderCleanupFailed?: boolean; exams?: ExamCache | null }>;
   select(id: number): ReturnType<SchoolDevice['load']>;
-  remove(ids: number[]): ReturnType<SchoolDevice['load']>;
+  remove(ids: number[], keepSelectedId?: number): ReturnType<SchoolDevice['load']>;
   saveSettings(settings: Partial<GlobalSettings>): Promise<GlobalSettings>;
   save(learning: SavedLearning, exams?: ExamCache): Promise<void>;
   discardLogin(): ReturnType<SchoolDevice['load']>;
@@ -364,7 +364,7 @@ function cacheFrom(value: unknown): SavedLearning | null {
 const reminderCleanupFailure = '账号提醒清理失败，请重试';
 const attendanceSaveFailure = '签到结果已收到，但本机保存失败，请刷新核对';
 
-export function createLearning(device: SchoolDevice, now = Date.now, pollingRollcalls = (_account: Account) => false, stopReminders = async (_accountId: number) => {}, settleReminderAccount = async (_accountId?: number | null) => {}) {
+export function createLearning(device: SchoolDevice, now = Date.now, pollingRollcalls = (_account: Account) => false, stopReminders = async (_accountId: number) => {}, settleReminderAccount = async (_target?: number | null | number[]) => {}) {
   const empty = { account: null, todos: [], todosAt: null, term: null, courses: [], coursesAt: null, schedule: null, scheduleAt: null, exams: null, examRefreshing: false, examMessage: null, history: [], historyAt: null, historyRefreshing: false, historyMessage: null, homeRefreshAt: null, rollcalls: [], rollcallsAt: null, attendance: {}, pendingAttendance: {}, authenticated: false, ready: true, refreshing: false, loggingIn: false, loginProgress: null, message: null, metadataRestoreFailed: false, reminderCleanupFailed: false };
   let state: LearningSnapshot = { ...empty, ...defaultSettings(), accounts: [], ready: false };
   const listeners = new Set<() => void>();
@@ -389,7 +389,7 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
   } | null = null;
   let restoring: Promise<boolean> | null = null;
   let initialLogin: Promise<boolean> | null = null;
-  let changingAccount = false;
+  let accountChange: 'current' | 'others' | null = null;
   const current = (version: number) => generation === version;
   function enqueueWrite<T>(write: () => Promise<T>): Promise<T> {
     const result = writing.then(write);
@@ -471,9 +471,9 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
       });
     } else void update();
   }
-  async function cleanReminderOwner(accountId: number | null) {
+  async function cleanReminderOwner(target: number | null | number[]) {
     try {
-      await settleReminderAccount(accountId);
+      await settleReminderAccount(target);
       return true;
     } catch (error) {
       void logRuntime('cache-clear', 'failed', error);
@@ -500,9 +500,10 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
     publish({ ...snapshot, homeRefreshAt, reminderCleanupFailed, message: snapshot.message ?? (reminderCleanupFailed ? reminderCleanupFailure : null) });
   }
   function restore(retryCleanup = false): Promise<boolean> {
-    if (changingAccount) return Promise.resolve(false);
+    if (accountChange === 'current') return Promise.resolve(false);
     if (restoring) return restoring;
     if (state.ready && !state.metadataRestoreFailed && !retryCleanup) return Promise.resolve(true);
+    if (accountChange === 'others') return Promise.resolve(false);
     if (state.loggingIn || state.refreshing) return Promise.resolve(false);
     const version = generation;
     const attempt = (async () => {
@@ -578,7 +579,7 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
   }
   function update(credentials?: Credentials): Promise<boolean> {
     const login = !!credentials;
-    if (changingAccount) return Promise.resolve(false);
+    if (accountChange === 'current' || (login && accountChange === 'others')) return Promise.resolve(false);
     if (operation && (!login || state.loggingIn)) return operation.task;
     if (!login && (!state.authenticated || !state.account)) return Promise.resolve(false);
     if (!login && historyOperation) {
@@ -892,7 +893,7 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
       return active.task;
   }
   function refreshHistory(): Promise<boolean> {
-    if (changingAccount) return Promise.resolve(false);
+    if (accountChange === 'current') return Promise.resolve(false);
     if (operation) {
       const active = operation;
       const version = identity;
@@ -940,7 +941,7 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
   function refreshExams(): Promise<boolean> {
     if (examOperation) return examOperation;
     const account = state.account;
-    if (changingAccount || state.loggingIn || !account || !state.authenticated) return Promise.resolve(false);
+    if (accountChange === 'current' || state.loggingIn || !account || !state.authenticated) return Promise.resolve(false);
     const owner = identity;
     const valid = () => identity === owner && state.account?.lntId === account.lntId;
     const started = Date.now();
@@ -990,28 +991,44 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
   async function changeAccount(target: number | number[]): Promise<boolean> {
     const remove = Array.isArray(target);
     const ids = remove ? [...new Set(target)] : [target];
-    if (changingAccount || state.loggingIn || !ids.length || ids.some(id => !state.accounts.some(account => account.lntId === id))) return false;
+    if (accountChange || state.loggingIn || !ids.length || ids.some(id => !state.accounts.some(account => account.lntId === id))) return false;
     if (!remove && state.account?.lntId === target) return true;
-    const changingSelected = !remove || (state.account !== null && ids.includes(state.account.lntId));
+    const accountId = state.account?.lntId;
+    const keepSelectedId = remove && accountId !== undefined && !ids.includes(accountId) ? accountId : undefined;
+    const changingSelected = keepSelectedId === undefined;
+    if (!changingSelected && restoring) return false;
     const started = Date.now();
-    changingAccount = true;
-    generation++; identity++; submissions.clear(); operation = null; historyOperation = null; examOperation = null; restoring = null;
-    publish({ refreshing: false, historyRefreshing: false, examRefreshing: false, loggingIn: true });
+    const failure = '账号操作失败，请重试';
+    accountChange = changingSelected ? 'current' : 'others';
+    if (changingSelected) {
+      generation++; identity++; submissions.clear(); operation = null; historyOperation = null; examOperation = null; restoring = null;
+      publish({ refreshing: false, historyRefreshing: false, examRefreshing: false, loggingIn: true });
+    }
     try {
-      await writing;
-      if (remove) await Promise.all(ids.map(stopReminders));
-      if (changingSelected) await settleReminderAccount();
-      const data = await (remove ? device.remove(ids) : device.select(target));
-      await publishAccount(data, generation, data.selected && !data.account ? new Date(now()) : null);
-      if (state.reminderCleanupFailed) {
+      let cleanupFailed;
+      if (changingSelected) {
+        await writing;
+        if (remove) await Promise.all(ids.map(stopReminders));
+        await settleReminderAccount();
+        const data = await (remove ? device.remove(ids) : device.select(target));
+        await publishAccount(data, generation, data.selected && !data.account ? new Date(now()) : null);
+        cleanupFailed = state.reminderCleanupFailed;
+      } else {
+        const data = await device.remove(ids, keepSelectedId);
+        const cleaned = await cleanReminderOwner(ids);
+        cleanupFailed = !!data.reminderCleanupFailed || !cleaned;
+        publish({ accounts: data.accounts,
+          ...(cleanupFailed ? { reminderCleanupFailed: true, message: reminderCleanupFailure } : state.message === failure ? { message: null } : {}) });
+      }
+      if (cleanupFailed) {
         void logRuntime('account-switch', 'failed', Error('CLEANUP_FAILED'), Date.now() - started);
         return false;
       }
     } catch (error) {
       void logRuntime('account-switch', 'failed', error, Date.now() - started);
-      publish({ loggingIn: false, message: '账号操作失败，请重试' });
+      publish({ loggingIn: false, message: failure });
       return false;
-    } finally { changingAccount = false; }
+    } finally { accountChange = null; }
     void logRuntime('account-switch', 'success', undefined, Date.now() - started);
     if (!remove) void update();
     return true;
@@ -1021,7 +1038,7 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
     async readHomeworkUpload(id: string, accountId: string | undefined, referenceId: number) {
       const account = state.account;
       const upload = todoDetail(state, id, accountId)?.detail?.uploads.find(item => item.reference_id === referenceId);
-      if (!account || !state.authenticated || state.loggingIn || changingAccount || !upload || !downloadableHomeworkUpload(upload)) throw Error('INVALID_RESPONSE');
+      if (!account || !state.authenticated || state.loggingIn || accountChange === 'current' || !upload || !downloadableHomeworkUpload(upload)) throw Error('INVALID_RESPONSE');
       const version = identity;
       const bytes = await device.read('homeworkUpload', { referenceId }, account);
       if (identity !== version || !state.authenticated || state.account?.lntId !== account.lntId || !(bytes instanceof Uint8Array) || bytes.byteLength !== upload.size) throw Error('INVALID_RESPONSE');
@@ -1084,7 +1101,7 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
     },
     async logout(ids?: number[]): Promise<boolean> {
       if (ids) return changeAccount(ids);
-      if (changingAccount || state.loggingIn) return false;
+      if (accountChange || state.loggingIn) return false;
       if (state.reminderCleanupFailed && !state.metadataRestoreFailed) return await restore(true) && !state.reminderCleanupFailed;
       if (state.account) return changeAccount([state.account.lntId]);
       if (!state.metadataRestoreFailed) return false;
