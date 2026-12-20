@@ -547,6 +547,54 @@ test('failed reminder cleanup preserves committed other-account removal for retr
   assert.equal(f.files.has(reminder), false);
   assert.equal(f.cacheMoves.length, 1);
 });
+
+for (const [earlierFailure, expectedMessage] of [
+  ['resolved cleanup', null],
+  ['unrelated settings failure', '设置保存失败，请重试'],
+  ['pending owner cleanup', '账号提醒清理失败，请重试'],
+]) test(`removing a second other account reports only ${earlierFailure === 'resolved cleanup' ? 'outstanding failures' : earlierFailure}`, async () => {
+  const f = await boundFixture();
+  const data = envelope(f);
+  for (const id of [43, 44]) {
+    const account = { ...recoveryAccount, lntId: id, studentNumber: String(id) };
+    data.accounts.push({ account, learning: learningFixture({ account }), session: null });
+    f.files.set(`school-reminders-${id}.json`, '{}');
+  }
+  f.files.set(cacheName, JSON.stringify(data));
+  const ownerCleanupFailed = earlierFailure === 'pending owner cleanup';
+  f.failClassCleanup = ownerCleanupFailed;
+  await f.learning.restore();
+  f.failClassCleanup = false;
+  const app = pages(f);
+  app.render();
+  await tick();
+  const cleanupRow = () => app.find(app.profile(), props => props?.title === '清理其他账号提醒数据');
+
+  f.failDelete = 'school-reminders-43.json';
+  assert.equal(await app.render().logout([43]), false);
+  const failed = app.render();
+  assert.equal(failed.data.message, '账号提醒清理失败，请重试');
+  assert.equal(failed.syncResult, 'error');
+  assert.ok(cleanupRow());
+  assert.equal(f.files.has('school-reminders-43.json'), true);
+
+  f.failDelete = null;
+  if (earlierFailure === 'unrelated settings failure') {
+    f.failWrite = true;
+    assert.equal(await app.render().setSettings({ showWeekends: true }), false);
+    f.failWrite = false;
+  }
+  assert.equal(await app.render().logout([44]), true);
+  const recovered = app.render();
+  assert.equal(recovered.data.account.lntId, 42);
+  assert.deepEqual(Array.from(recovered.data.accounts, account => account.lntId), [42]);
+  assert.equal(recovered.data.reminderCleanupFailed, ownerCleanupFailed);
+  assert.equal(!!cleanupRow(), ownerCleanupFailed);
+  assert.equal(f.files.has('school-reminders-43.json'), false);
+  assert.equal(f.files.has('school-reminders-44.json'), false);
+  assert.deepEqual([recovered.data.message, recovered.syncResult], [expectedMessage, expectedMessage ? 'error' : null]);
+});
+
 test('account selection and removal publish the committed cache even if the next disk read fails', async () => {
   for (const removing of [false, true]) {
     const data = JSON.parse(cacheEnvelope(learningFixture()));
@@ -3438,10 +3486,9 @@ test('a late history result cannot clear or replace the request after switching 
 });
 
 
-async function classReminderEditor() {
-  const f = fixture();
+async function classReminderEditor({ f = fixture(), enabled = true } = {}) {
   await f.learning.restore();
-  await f.learning.setSettings({ classReminders: true });
+  if (enabled) await f.learning.setSettings({ classReminders: true });
   f.cacheMoves.length = 0;
   const syncs = [];
   f.syncClassReminders = async () => {
@@ -3463,6 +3510,65 @@ async function classReminderEditor() {
   }
   return { f, app, syncs, controls };
 }
+
+test('class reminder enable stays retryable when local learning metadata is unreadable', async () => {
+  const f = fixture(new Map([[cacheName, cacheEnvelope(null)]]));
+  f.failRead = true;
+  const { app, syncs, controls } = await classReminderEditor({ f, enabled: false });
+  controls().toggle.onValueChange(true);
+  await tick();
+  assert.equal(app.render().data.metadataRestoreFailed, true);
+  assert.equal(controls().toggle.value, false);
+  assert.equal(controls().toggle.disabled, false);
+  assert.deepEqual(f.cacheMoves, []);
+  assert.deepEqual(syncs, []);
+  assert.ok(controls().retry, 'a failure before saving still offers retry');
+
+  f.failRead = false;
+  controls().retry.onPress();
+  await tick();
+  assert.equal(controls().toggle.value, true);
+  assert.equal(controls().retry, undefined);
+  assert.deepEqual(f.cacheMoves, [cacheName]);
+  assert.deepEqual(syncs, [[true, 10]]);
+});
+
+test('an older class reminder retry cannot overwrite feedback after a newer save', async () => {
+  const data = JSON.parse(cacheEnvelope(learningFixture()));
+  const account = { ...recoveryAccount, lntId: 43, studentNumber: '004343' };
+  data.accounts.push({ account, learning: learningFixture({ account }), session: null });
+  const f = fixture(new Map([[cacheName, JSON.stringify(data)]]));
+  const { app, controls } = await classReminderEditor({ f, enabled: false });
+  f.failWrite = true;
+  controls().toggle.onValueChange(true);
+  await tick();
+  const retry = controls().retry;
+  assert.ok(retry);
+  f.failWrite = false;
+
+  const permission = deferred();
+  f.requestReminderAccess = () => permission.promise;
+  retry.onPress();
+  f.requestReminderAccess = async () => true;
+  controls().toggle.onValueChange(true);
+  await tick();
+  assert.equal(controls().toggle.value, true);
+  assert.equal(controls().retry, undefined);
+
+  const changingAccount = deferred(), finishChange = deferred();
+  f.beforeMove = changingAccount.resolve;
+  f.moveGate = finishChange;
+  const switching = app.render().selectAccount(account.lntId);
+  await changingAccount.promise;
+  try {
+    permission.resolve(true);
+    await tick();
+    assert.equal(controls().retry, undefined, 'the newer save still owns the retry feedback');
+  } finally {
+    finishChange.resolve();
+    await switching;
+  }
+});
 
 test('class reminder minutes save and sync once when editing ends', async () => {
   const { f, syncs, controls } = await classReminderEditor();
