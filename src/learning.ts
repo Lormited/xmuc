@@ -95,6 +95,7 @@ export type SchoolDevice = {
   save(learning: SavedLearning, exams?: ExamCache): Promise<void>;
   discardLogin(): ReturnType<SchoolDevice['load']>;
   clear(): Promise<void>;
+  retryReminderData(accounts: Account[]): Promise<void>;
   read(...args: [...SchoolRead, account: Account, signal?: AbortSignal, operation?: SchoolReadOperation]): Promise<unknown>;
   readExams(account: Account, jwTermCode: string, operation?: SchoolReadOperation): Promise<ExamCache>;
   saveExams(account: Account, exams: ExamCache): Promise<void>;
@@ -390,6 +391,7 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
   let restoring: Promise<boolean> | null = null;
   let initialLogin: Promise<boolean> | null = null;
   let accountChange: 'current' | 'others' | null = null;
+  let otherReminderCleanup: { ids: number[]; dataFailed: boolean; ownerCleanupFailed: boolean } | undefined;
   const current = (version: number) => generation === version;
   function enqueueWrite<T>(write: () => Promise<T>): Promise<T> {
     const result = writing.then(write);
@@ -495,6 +497,7 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
     const snapshot = accountSnapshot(data);
     const cleaned = !cleanupReminders || await cleanReminderOwner(snapshot.account?.lntId ?? null);
     if (!current(version)) return;
+    otherReminderCleanup = undefined;
     const reminderCleanupFailed = snapshot.reminderCleanupFailed || !cleaned;
     attendanceNeedsSave = false;
     publish({ ...snapshot, homeRefreshAt, reminderCleanupFailed, message: snapshot.message ?? (reminderCleanupFailed ? reminderCleanupFailure : null) });
@@ -846,6 +849,7 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
         if (current(version) || (login && identity === loginIdentity)) {
           if (login) {
             remindersClean = reminderOwnerKnown && await cleanReminderOwner(state.account?.lntId ?? null);
+            otherReminderCleanup = undefined;
             if (!remindersClean || state.reminderCleanupFailed) {
               remindersClean = false;
               publish({ reminderCleanupFailed: true, message: state.message ? state.message + '。' + reminderCleanupFailure : reminderCleanupFailure });
@@ -1016,9 +1020,13 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
       } else {
         const data = await device.remove(ids, keepSelectedId);
         const cleaned = await cleanReminderOwner(ids);
-        cleanupFailed = !!data.reminderCleanupFailed || !cleaned;
-        publish({ accounts: data.accounts,
-          ...(cleanupFailed ? { reminderCleanupFailed: true, message: reminderCleanupFailure } : state.message === failure ? { message: null } : {}) });
+        const pending = otherReminderCleanup;
+        const failedIds = cleaned ? pending?.ids ?? [] : [...(pending?.ids ?? []), ...ids];
+        cleanupFailed = !!data.reminderCleanupFailed || failedIds.length > 0;
+        const ownerCleanupFailed = pending?.ownerCleanupFailed ?? state.reminderCleanupFailed;
+        otherReminderCleanup = cleanupFailed ? { ids: failedIds, dataFailed: !!data.reminderCleanupFailed, ownerCleanupFailed } : undefined;
+        publish({ accounts: data.accounts, reminderCleanupFailed: cleanupFailed || ownerCleanupFailed,
+          ...(cleanupFailed ? { message: reminderCleanupFailure } : state.message === failure ? { message: null } : {}) });
       }
       if (cleanupFailed) {
         void logRuntime('account-switch', 'failed', Error('CLEANUP_FAILED'), Date.now() - started);
@@ -1032,6 +1040,23 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
     void logRuntime('account-switch', 'success', undefined, Date.now() - started);
     if (!remove) void update();
     return true;
+  }
+  async function retryOtherReminderCleanup(cleanup: NonNullable<typeof otherReminderCleanup>) {
+    accountChange = 'others';
+    try {
+      const [noticesClean, data] = await Promise.allSettled([
+        cleanup.ids.length ? cleanReminderOwner(cleanup.ids) : true,
+        cleanup.dataFailed ? device.retryReminderData(state.accounts) : undefined,
+      ]);
+      const failedIds = noticesClean.status === 'fulfilled' && noticesClean.value ? [] : cleanup.ids;
+      const dataFailed = data.status === 'rejected';
+      if (data.status === 'rejected') void logRuntime('cache-clear', 'failed', data.reason);
+      const pending = failedIds.length > 0 || dataFailed;
+      otherReminderCleanup = pending ? { ...cleanup, ids: failedIds, dataFailed } : undefined;
+      const reminderCleanupFailed = pending || cleanup.ownerCleanupFailed;
+      publish({ reminderCleanupFailed, ...(!reminderCleanupFailed && state.message === reminderCleanupFailure ? { message: null } : {}) });
+      return !reminderCleanupFailed;
+    } finally { accountChange = null; }
   }
   return {
     getSnapshot: () => state,
@@ -1102,6 +1127,7 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
     async logout(ids?: number[]): Promise<boolean> {
       if (ids) return changeAccount(ids);
       if (accountChange || state.loggingIn) return false;
+      if (otherReminderCleanup) return retryOtherReminderCleanup(otherReminderCleanup);
       if (state.reminderCleanupFailed && !state.metadataRestoreFailed) return await restore(true) && !state.reminderCleanupFailed;
       if (state.account) return changeAccount([state.account.lntId]);
       if (!state.metadataRestoreFailed) return false;

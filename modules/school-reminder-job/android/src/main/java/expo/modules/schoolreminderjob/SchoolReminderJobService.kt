@@ -170,6 +170,8 @@ class SchoolReminderJobService : JobService() {
       current?.revoke()
     }
 
+    internal fun hasPending(context: Context): Boolean = scheduler(context).getPendingJob(JOB_ID) != null
+
     internal fun cancel(context: Context) {
       scheduler(context).cancel(JOB_ID)
       current?.revoke()

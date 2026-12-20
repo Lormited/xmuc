@@ -7,10 +7,14 @@ import { createScheduledReminderQueue, prepareReminderChannel, reminderChannels 
 const { id: channelId, name: channelName } = reminderChannels.class;
 const { serialize, settleAccount: settleClassAccount } = createScheduledReminderQueue(channelId);
 export { settleClassAccount };
+let queuedTimetableSync: Promise<boolean> | undefined;
 
 export function syncClassReminders(getSnapshot: () => LearningSnapshot, previousSchedule?: SchoolSchedule | null) {
   if (Platform.OS !== 'android') return Promise.resolve(false);
-  return serialize(async () => {
+  const timetableSync = previousSchedule !== undefined;
+  if (timetableSync && queuedTimetableSync) return queuedTimetableSync;
+  const task = serialize(async () => {
+    if (timetableSync) queuedTimetableSync = undefined;
     const snapshot = getSnapshot();
     if (!snapshot.ready || snapshot.metadataRestoreFailed || snapshot.loggingIn) return false;
     const { account, schedule, classReminders, classReminderMinutes } = snapshot;
@@ -51,4 +55,6 @@ export function syncClassReminders(getSnapshot: () => LearningSnapshot, previous
     }
     return !classReminders || !!permitted;
   }).catch(error => { void logRuntime('notification', 'failed', error); return false; });
+  if (timetableSync) queuedTimetableSync = task;
+  return task;
 }

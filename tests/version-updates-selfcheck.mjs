@@ -62,15 +62,18 @@ assert.equal(await checkLatestRelease('0.1.0', async () => new Response(null, { 
 await assert.rejects(checkLatestRelease('invalid', response(latest)));
 for (const enabled of [true, false]) {
   const calls = [];
+  let scans = 0;
   const checks = createVersionUpdateChecks(() => checkLatestRelease('0.9.99', response(latest)), (release, manual) => {
     calls.push(manual);
     assert.equal(release.version, '0.10.0');
-  }, () => assert.fail('unexpected failure'));
+  }, () => assert.fail('unexpected failure'), async () => { scans++; });
   await checks.startup(undefined);
   assert.deepEqual(calls, []);
+  assert.equal(scans, 0);
   await checks.startup(enabled);
   await checks.startup(true);
   assert.deepEqual(calls, enabled ? [false] : []);
+  assert.equal(scans, enabled ? 0 : 1);
   await checks.manual();
   assert.deepEqual(calls, enabled ? [false, true] : [true]);
 }
@@ -86,6 +89,7 @@ for (const outcome of ['up-to-date', 'update', 'failure']) {
     () => checkLatestRelease('0.10.0', request),
     (release, manual) => reports.push([release?.version ?? null, manual]),
     manual => reports.push(['failure', manual]),
+    async () => {},
   );
   const startup = checks.startup(true);
   let completed = false;
@@ -102,7 +106,8 @@ for (const outcome of ['up-to-date', 'update', 'failure']) {
   const reports = [];
   let finish;
   const checks = createVersionUpdateChecks(() => new Promise(resolve => { finish = resolve; }),
-    (release, manual) => reports.push([release, manual]), manual => reports.push(['failure', manual]));
+    (release, manual) => reports.push([release, manual]), manual => reports.push(['failure', manual]),
+    async () => {});
   const startup = checks.startup(true);
   checks.discardPendingReport();
   const manual = checks.manual();
@@ -141,6 +146,7 @@ try {
     () => checkLatestRelease('0.10.0', request),
     (release, manual) => reports.push([release, manual]),
     manual => reports.push(['failure', manual]),
+    async () => {},
   );
   const startup = checks.startup(true);
   const manual = checks.manual();

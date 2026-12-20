@@ -13,10 +13,15 @@ export function ClassReminderSettingsRows() {
   const [changing, setChanging] = useState(false);
   const [retry, setRetry] = useState<Partial<GlobalSettings> | null>(null);
   const request = useRef(0);
-  async function save(change: Partial<GlobalSettings>) {
-    const version = ++request.current;
-    setRetry(null);
-    const ok = await setSettings(change);
+  async function save(change: Partial<GlobalSettings>, retrying = false) {
+    let version: number | undefined;
+    const ok = await setSettings(change, {
+      skipUnchangedMinutes: !retrying,
+      onSave: () => {
+        version = ++request.current;
+        setRetry(null);
+      },
+    });
     if (version === request.current) setRetry(ok === false ? change : null);
   }
   function takeMinutes() {
@@ -24,7 +29,7 @@ export function ClassReminderSettingsRows() {
     if (minutes === null) return;
     pendingMinutes.current = null;
     setDraft(null);
-    if (minutes >= 1 && minutes <= 999 && minutes !== data.classReminderMinutes) return minutes;
+    if (minutes >= 1 && minutes <= 999) return minutes;
   }
   function finishEditing() {
     const minutes = takeMinutes();
@@ -33,11 +38,11 @@ export function ClassReminderSettingsRows() {
   const finishOnLeave = useRef(finishEditing);
   useLayoutEffect(() => { finishOnLeave.current = finishEditing; });
   useFocusEffect(useCallback(() => () => finishOnLeave.current(), []));
-  function saveAndDismiss(change: Partial<GlobalSettings>) {
+  function saveAndDismiss(change: Partial<GlobalSettings>, retrying = false) {
     const minutes = takeMinutes();
     // A handled Switch tap keeps the input focused. Consume the draft before dismissing it.
     Keyboard.dismiss();
-    return save(minutes === undefined ? change : { ...change, classReminderMinutes: minutes });
+    return save(minutes === undefined ? change : { ...change, classReminderMinutes: minutes }, retrying);
   }
   async function toggle(enabled: boolean) {
     setChanging(true);
@@ -60,6 +65,6 @@ export function ClassReminderSettingsRows() {
         style={[s.body, { minWidth: 54, textAlign: 'right', color: c.ink, paddingVertical: 6 }]} />
       <Text style={s.body}>分钟</Text>
     </View>} />}
-    {retry && <Button secondary label="重试课前提醒设置" onPress={() => void saveAndDismiss(retry)} />}
+    {retry && <Button secondary label="重试课前提醒设置" onPress={() => void saveAndDismiss(retry, true)} />}
   </>;
 }

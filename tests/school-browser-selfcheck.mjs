@@ -2069,7 +2069,7 @@ function pages(f, { development = true, reminders = null } = {}) {
     } }, 'react-native': native, './learning-model': model,
     './demo': demo, './schedule': schedule, './learning': learningViews, './system-toast': systemToast,
     './school-reminder-device': { schoolLearning: f.learning, schoolRemindersAvailable: reminders !== null, requestReminderAccess: kind => f.requestReminderAccess?.(kind) ?? Promise.resolve(true), syncClassReminders: f.syncClassReminders ?? (async () => true), syncExamReminders: f.syncExamReminders ?? (async () => true),
-      syncSchoolReminders: reminders?.sync ?? (async () => reminders),
+      syncSchoolReminders: reminders?.sync ?? (async () => reminders), recoverSchoolReminderJob: async () => {},
       setSchoolReminders: reminders?.set },
   }, { Date: TodoDate,
     setTimeout(callback, delay) {
@@ -3480,6 +3480,23 @@ test('class reminder minutes save and sync once when editing ends', async () => 
   assert.deepEqual(syncs, [[true, 120]]);
 });
 
+test('a minutes edit submitted during an earlier save keeps the newest value', async () => {
+  const { f, syncs, controls } = await classReminderEditor();
+  const gate = deferred(), saving = deferred();
+  f.moveGate = gate;
+  f.beforeMove = saving.resolve;
+  controls().minutes.onChangeText('120');
+  controls().minutes.onBlur();
+  await saving.promise;
+  controls().minutes.onChangeText('010');
+  controls().minutes.onBlur();
+  gate.resolve();
+  await tick();
+  assert.equal(controls().minutes.value, '10');
+  assert.deepEqual(f.cacheMoves, [cacheName, cacheName]);
+  assert.deepEqual(syncs, [[true, 120], [true, 10]]);
+});
+
 test('turning off class reminders while typing saves the final minutes without scheduling them', async () => {
   const { f, syncs, controls } = await classReminderEditor();
   const { minutes, toggle } = controls();
@@ -3553,6 +3570,13 @@ test('a class reminder minutes submission can retry both a failed write and fail
   await tick();
   assert.equal(controls().minutes.value, '60');
   assert.deepEqual(app.toasts, ['提醒设置失败']);
+
+  controls().minutes.onChangeText('060');
+  controls().minutes.onBlur();
+  await tick();
+  assert.equal(controls().minutes.value, '60');
+  assert.deepEqual(syncs, [[true, 60]]);
+  assert.ok(controls().retry, 'an equivalent edit keeps the failed sync retryable');
 
   f.failClassSync = false;
   controls().retry.onPress();
