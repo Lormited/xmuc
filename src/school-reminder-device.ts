@@ -3,7 +3,7 @@ import { File, Paths } from 'expo-file-system';
 import { moveAsync } from 'expo-file-system/legacy';
 import { Alert, Linking, Platform } from 'react-native';
 import { methodLabel, type Rollcall } from './learning-model';
-import { createLearning, type Account } from './learning';
+import { createLearning, type Account, type LearningSnapshot } from './learning';
 import { nextReminderWindow, type SchoolSchedule } from './schedule';
 import { schoolDevice } from './school-device';
 import { settleExamAccount, syncExamReminders as syncExams } from './exam-notifications';
@@ -14,6 +14,7 @@ import { createReminderQueue, matchesReminderCleanup, prepareReminderChannel, re
 type JobData = { token: string };
 type NativeJob = {
   schedule(at: number): Promise<void>;
+  hasPending(): Promise<boolean>;
   cancel(): Promise<void>;
   finish(token: string, nextAt: number | null): Promise<void>;
   post(token: string, endAt: number, rollcallId: string, accountId: number, course: string, method: string): Promise<boolean>;
@@ -108,14 +109,18 @@ async function dismissAttendanceNotices(matches: (accountId: number, rollcallId:
   }
 }
 
+function attendanceReceipts({ attendance, pendingAttendance }: LearningSnapshot) {
+  return { ...attendance, ...pendingAttendance };
+}
+
 async function reconcileAttendanceNotices() {
   const snapshot = schoolLearning.getSnapshot();
   if (!snapshot.ready || snapshot.metadataRestoreFailed || snapshot.loggingIn) return;
-  const { account, rollcalls, rollcallsAt, attendance, pendingAttendance } = snapshot;
+  const { account, rollcalls, rollcallsAt } = snapshot;
+  const receipts = attendanceReceipts(snapshot);
   const active = new Set(rollcalls.map(item => item.id));
   await dismissAttendanceNotices((id, rollcallId) => id === account?.lntId &&
-    (Object.hasOwn(attendance, rollcallId) || Object.hasOwn(pendingAttendance, rollcallId)
-      || rollcallsAt !== null && !active.has(rollcallId)));
+    (Object.hasOwn(receipts, rollcallId) || rollcallsAt !== null && !active.has(rollcallId)));
 }
 
 if (schoolRemindersAvailable) {
@@ -126,26 +131,41 @@ if (schoolRemindersAvailable) {
     previous = current;
     if (!before.ready || before.metadataRestoreFailed || before.loggingIn ||
       current.metadataRestoreFailed || current.loggingIn || before.account?.lntId !== current.account?.lntId) return;
-    if (before.rollcalls !== current.rollcalls || before.attendance !== current.attendance ||
-      before.pendingAttendance !== current.pendingAttendance) {
-      void notices.serialize(reconcileAttendanceNotices).catch(error => { void logRuntime('notification', 'failed', error); });
+    if (before.rollcallsAt === current.rollcallsAt) {
+      if (before.attendance === current.attendance && before.pendingAttendance === current.pendingAttendance) {
+        if (before.rollcalls === current.rollcalls) return;
+      } else {
+        const previousReceipts = attendanceReceipts(before);
+        const receipts = attendanceReceipts(current);
+        const ids = Object.keys(receipts);
+        const previousPending = before.rollcalls.filter(({ id }) => !Object.hasOwn(previousReceipts, id));
+        const pending = current.rollcalls.filter(({ id }) => !Object.hasOwn(receipts, id));
+        if (ids.length === Object.keys(previousReceipts).length && ids.every(id => receipts[id] === previousReceipts[id]) &&
+          pending.length === previousPending.length && pending.every((activity, index) => activity === previousPending[index])) return;
+      }
     }
+    void notices.serialize(reconcileAttendanceNotices).catch(error => { void logRuntime('notification', 'failed', error); });
   });
 }
 
 async function settleReminderAccount(target?: number | null | number[]) {
   if (Platform.OS !== 'android') return;
   const attendance = target === undefined ? notices.settled()
-    : notices.serialize(() => dismissAttendanceNotices(id => matchesReminderCleanup(target, id)));
+    : Array.isArray(target) ? dismissAttendanceNotices(id => matchesReminderCleanup(target, id))
+      : notices.serialize(() => dismissAttendanceNotices(id => matchesReminderCleanup(target, id)));
   const registration = Array.isArray(target) ? undefined : scheduling.settled();
   const results = await Promise.allSettled([registration, attendance, settleExamAccount(target), settleClassAccount(target)]);
   if (results.some(result => result.status === 'rejected')) throw Error('CLEANUP_FAILED');
 }
 
-export function syncSchoolReminders(previousSchedule?: SchoolSchedule | null) {
+export function recoverSchoolReminderJob() {
+  if (schoolLearning.getSnapshot().reminders) return syncSchoolReminders(undefined, true).catch(() => {});
+}
+
+export function syncSchoolReminders(previousSchedule?: SchoolSchedule | null, recoverMissing = false) {
   if (!job) return Promise.resolve(false);
   const { reminders: enabled } = schoolLearning.getSnapshot();
-  if (!enabled || (running?.scope && !running.scope.valid())) running?.stop();
+  if (!recoverMissing && (!enabled || (running?.scope && !running.scope.valid()))) running?.stop();
   return scheduling.serialize(async () => {
     if (!enabled) {
       await job.cancel();
@@ -158,8 +178,10 @@ export function syncSchoolReminders(previousSchedule?: SchoolSchedule | null) {
       if (previous?.start === next?.start && previous?.end === next?.end) return enabled;
     }
     const account = currentAccount();
+    if (recoverMissing && (!account || nextAt() === null || await job.hasPending())) return enabled;
     const allowed = !!account && await permitted();
     if (!schoolLearning.getSnapshot().reminders || account?.lntId !== currentAccount()?.lntId) return enabled;
+    if (recoverMissing && (!allowed || nextAt() === null)) return enabled;
     const scope = running?.scope;
     const window = allowed && scope?.valid() ? nextReminderWindow(schoolLearning.getSnapshot().schedule, Date.now()) : null;
     if (!window || window.start !== scope?.start || window.end !== scope.end) {

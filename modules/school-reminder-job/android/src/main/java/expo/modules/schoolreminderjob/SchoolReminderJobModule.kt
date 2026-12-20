@@ -28,6 +28,10 @@ class SchoolReminderJobModule : Module() {
       SchoolReminderJobService.schedule(checkNotNull(appContext.reactContext), at)
     }.runOnQueue(Queues.MAIN)
 
+    AsyncFunction("hasPending") {
+      SchoolReminderJobService.hasPending(checkNotNull(appContext.reactContext))
+    }.runOnQueue(Queues.MAIN)
+
     AsyncFunction("cancel") {
       SchoolReminderJobService.cancel(checkNotNull(appContext.reactContext))
     }.runOnQueue(Queues.MAIN)

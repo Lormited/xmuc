@@ -77,7 +77,7 @@ export function createVersionUpdateChecks<T>(
   check: () => Promise<T | null>,
   report: (release: T | null, manual: boolean) => void,
   failed: (manual: boolean) => void,
-  scanDownload?: () => Promise<unknown>,
+  scanDownload: () => Promise<unknown>,
 ) {
   let started = false;
   let checking: Promise<void> | undefined;
@@ -99,7 +99,7 @@ export function createVersionUpdateChecks<T>(
       if (automatic === undefined || started) return;
       started = true;
       if (automatic) await run(false);
-      else await scanDownload?.().catch(() => {});
+      else await scanDownload().catch(() => {});
     },
     manual: () => run(true),
     discardPendingReport() { reportManual = undefined; },

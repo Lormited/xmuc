@@ -771,6 +771,7 @@ export const schoolDevice: SchoolDevice = {
     return restoreCache(saved, version);
   },
   clear: () => trackRuntime('cache-clear', clear),
+  retryReminderData: clearUnownedReminderData,
   async read(...args) {
     try { return await read(...args); }
     catch (error) { throw systemError(args[0].startsWith('jw') ? 'jw' : 'lnt', error); }

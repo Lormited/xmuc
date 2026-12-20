@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { AccessibilityInfo, AppState } from 'react-native';
 import { historyDate, type AttendanceResult, type Method } from './learning-model';
 import { todoView, type Credentials, type GlobalSettings } from './learning';
-import { schoolLearning, schoolRemindersAvailable, setSchoolReminders, requestReminderAccess, syncSchoolReminders, syncExamReminders, syncClassReminders } from './school-reminder-device';
+import { schoolLearning, schoolRemindersAvailable, setSchoolReminders, requestReminderAccess, syncSchoolReminders, syncExamReminders, syncClassReminders, recoverSchoolReminderJob } from './school-reminder-device';
 import { demoSnapshot, type DemoMode } from './demo';
 import { schoolScheduleView } from './schedule';
 import { showSystemToast } from './system-toast';
@@ -63,7 +63,7 @@ function useSchoolData(demo: boolean) {
       const resumed = accountTransition;
       previous = current;
       accountTransition = false;
-      // The first restored snapshot is already represented by persisted native work.
+      // Startup separately checks for a missing attendance Job after the first refresh.
       if (!before.ready || before.metadataRestoreFailed) return;
       const ownerChanged = before.account?.lntId !== current.account?.lntId;
       const timetableChanged = before.schedule !== current.schedule;
@@ -92,15 +92,24 @@ function useLearningValue() {
     if (updated === false && learning.getSnapshot().message === previousMessage) showSystemToast('签到提醒设置失败');
     return updated;
   }
-  async function setSettings(patch: Partial<GlobalSettings>) {
+  async function setSettings(patch: Partial<GlobalSettings>, { skipUnchangedMinutes = false, onSave }:
+    { skipUnchangedMinutes?: boolean; onSave?: () => void } = {}) {
     const current = learning.getSnapshot();
     const enablingExam = patch.examReminders === true && !current.examReminders;
     const enablingClass = patch.classReminders === true && !current.classReminders;
     if (enablingExam && !await requestReminderAccess('exam') || enablingClass && !await requestReminderAccess('class')) return null;
-    const saved = await learning.setSettings(patch);
+    let savedPatch = patch;
+    const saved = await learning.setSettings(settings => {
+      if (skipUnchangedMinutes && patch.classReminderMinutes === settings.classReminderMinutes) {
+        const { classReminderMinutes, ...change } = patch;
+        savedPatch = change;
+      }
+      if (onSave && Object.keys(savedPatch).length) onSave();
+      return savedPatch;
+    });
     if (!saved) return false;
     const examSynced = !('examReminders' in patch || 'examOffsets' in patch) || await syncExamReminders();
-    const classSynced = !('classReminders' in patch || 'classReminderMinutes' in patch) || await syncClassReminders();
+    const classSynced = !('classReminders' in savedPatch || 'classReminderMinutes' in savedPatch) || await syncClassReminders();
     if (!examSynced || !classSynced) showSystemToast('提醒设置失败');
     return examSynced && classSynced;
   }
@@ -147,7 +156,9 @@ function useLearningValue() {
   const [reducedMotion, setReducedMotion] = useState(false);
 
   useEffect(() => {
-    void learning.restore().then(learning.refresh);
+    void learning.restore().then(learning.refresh).then(() => {
+      if (schoolRemindersAvailable) return recoverSchoolReminderJob();
+    });
   }, [learning]);
   useEffect(() => {
     let alive = true;
