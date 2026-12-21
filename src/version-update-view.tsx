@@ -75,8 +75,7 @@ export function CurrentVersionRow({ onUnlock }: { onUnlock: () => void }) {
 export function AutomaticUpdateRow({ automatic, onAutomaticChange }: {
   automatic?: boolean; onAutomaticChange: (enabled: boolean) => void;
 }) {
-  const update = useContext(UpdateContext);
-  if (!update || Platform.OS !== 'android' || automatic === undefined) return null;
+  if (Platform.OS !== 'android' || automatic === undefined) return null;
   return <SettingRow icon="sync-outline" title="自动检查更新" trailing={<Switch accessibilityLabel="自动检查更新" value={automatic} onValueChange={withLightFeedback(onAutomaticChange)} {...settingSwitchColors} />} />;
 }
 

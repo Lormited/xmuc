@@ -58,13 +58,19 @@ export default function Attendance() {
     if (simulated && !local && queryTimer.current) clearTimeout(queryTimer.current);
   }, [simulated, local]);
   useEffect(() => navigation.addListener('blur', () => {
+    if (simulated && queryLock.current) {
+      if (queryTimer.current) clearTimeout(queryTimer.current);
+      queryTimer.current = null;
+      queryLock.current = false;
+      setQuerying(false);
+    }
     const request = locationRequest.current;
     if (!request) return;
     request.cancelled = true;
     request.choose?.(false);
     if (androidFix === request) return;
     clearLocationRequest(true);
-  }), [navigation]);
+  }), [navigation, simulated]);
   useEffect(() => {
     if (!focused || closing.current || phase !== 'success' && phase !== 'ended') return;
     const timeout = setTimeout(close, 1000);
@@ -226,14 +232,14 @@ export default function Attendance() {
     if (method === 'number') field.current?.focus();
   }
   async function queryCode() {
-    if (!showQuery || !eligible || queryLock.current) return;
+    if (!showQuery || !eligible || queryLock.current || simulated && !navigation.isFocused()) return;
     queryLock.current = true;
     setQuerying(true);
     try {
       const value = local ? local.code : await queryAttendanceCodeTest(rollcallId);
       let length = 0;
       const fillNext = () => {
-        if (!mounted.current || closing.current) return;
+        if (!mounted.current || closing.current || simulated && !navigation.isFocused()) return;
         length += 1;
         setCode(value.slice(0, length));
         if (length < value.length) {

@@ -7,7 +7,7 @@ import { mock } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { Fragment, jsx, jsxs } from 'react/jsx-runtime';
 import { ES2022, transpileSource } from './test-module.mjs';
-import { checkLatestRelease, createVersionUpdateChecks, createVersionPresses, releaseAssetName, releaseAssetUrl, versionCode } from '../src/version-updates.ts';
+import { checkLatestRelease, createVersionUpdateChecks, createVersionPresses, releaseAssetName, releaseAssetUrl, repository, versionCode } from '../src/version-updates.ts';
 
 const assetFor = version => ({ name: `xmuc-v${version}-android.apk`, browser_download_url: `https://github.com/Lormited/xmuc/releases/download/v${version}/xmuc-v${version}-android.apk` });
 const latest = { tag_name: 'v0.10.0', draft: false, prerelease: false, body: '更新内容\n修复问题', assets: [assetFor('0.10.0')] };
@@ -20,13 +20,11 @@ process.env.XMUC_VARIANT = 'release';
 const releaseConfig = configFor();
 assert.equal(devConfig.name, '厦课 Dev');
 assert.equal(devConfig.android.package, 'lormited.xmuc.dev');
-assert.equal(devConfig.extra.xmucVariant, 'dev');
 assert.equal(devConfig.android.blockedPermissions, undefined);
 assert.equal(releaseConfig.name, '厦课');
 assert.equal(releaseConfig.android.package, 'lormited.xmuc');
 assert.equal(releaseConfig.version, packageVersion);
 assert.equal(releaseConfig.android.versionCode, versionCode(packageVersion));
-assert.equal(releaseConfig.extra.xmucVariant, 'release');
 assert.deepEqual(releaseConfig.android.blockedPermissions, [
   'android.permission.SYSTEM_ALERT_WINDOW',
   'android.permission.READ_EXTERNAL_STORAGE',
@@ -39,14 +37,29 @@ assert.ok(nativeSource.includes('xmuc-v\\\\1-android\\\\.apk'));
 assert.match(nativeSource, /xmuc-v\$version-android\.apk/);
 assert.doesNotMatch(nativeSource, /xmuc-v1\.apk/);
 const nativeReleaseUrl = new RegExp('^' + JSON.parse(nativeSource.match(/private val releaseUrl = Regex\((".+")\)/)[1]) + '$');
+const legacyNormalization = nativeSource.match(/val version = releaseVersion\(url\.replaceFirst\(legacyReleasePrefix, (".+")\)\) \?: continue/);
+const legacyPrefix = legacyNormalization && new RegExp(JSON.parse(nativeSource.match(/private val legacyReleasePrefix = Regex\((".+")\)/)[1]));
+const existingVersion = url => nativeReleaseUrl.exec(legacyPrefix ? url.replace(legacyPrefix, JSON.parse(legacyNormalization[1])) : url)?.[1] ?? null;
+const oldUrl = url => url.replace('/xmuc/', '/xmu-commute/');
+for (const version of ['0.9.99', '0.10.0', '0.11.0']) {
+  const url = assetFor(version).browser_download_url;
+  assert.equal(existingVersion(url), version);
+  assert.equal(existingVersion(oldUrl(url)), version, 'existing tasks from the former repository use the same release version');
+  assert.equal(nativeReleaseUrl.test(oldUrl(url)), false, 'new downloads reject former repository URLs');
+}
+assert.match(nativeSource, /val version = requireNotNull\(releaseVersion\(url\)\)/);
 assert.ok(nativeReleaseUrl.test(assetFor('0.10.0').browser_download_url));
 for (const invalidUrl of [
-  assetFor('0.10.0').browser_download_url.replace('/xmuc/', '/xmu-commute/'),
   assetFor('0.10.0').browser_download_url.replace('github.com', 'example.com'),
   assetFor('0.10.0').browser_download_url.replace('v0.10.0-android.apk', 'v0.11.0-android.apk'),
   assetFor('0.10.0').browser_download_url.replace('-android.apk', '-android-dev.apk'),
+  assetFor('0.10.0').browser_download_url.replace('/v0.10.0/', '/v0.10.0-beta/'),
+  assetFor('0.10.0').browser_download_url + '?unexpected=1',
 ]) {
-  assert.equal(nativeReleaseUrl.test(invalidUrl), false);
+  for (const url of [invalidUrl, oldUrl(invalidUrl)]) {
+    assert.equal(nativeReleaseUrl.test(url), false);
+    assert.equal(existingVersion(url), null);
+  }
 }
 const response = data => async (url, options) => {
   assert.equal(url, 'https://api.github.com/repos/Lormited/xmuc/releases/latest');
@@ -234,7 +247,7 @@ function updateView(check = installed => checkLatestRelease(installed, response(
       Alert: { alert: (...args) => alerts.push(args) },
       ToastAndroid: { SHORT: 0, show: (...args) => nativeToasts.push(args) },
     },
-    'expo-constants': { __esModule: true, default: { expoConfig: { version: '0.9.99', extra: { xmucVariant: variant } } } },
+    'expo-constants': { __esModule: true, default: { expoConfig: { ...(variant === 'dev' ? devConfig : releaseConfig), version: '0.9.99' } } },
     'expo': { requireOptionalNativeModule: () => native },
     'expo-router': { useRootNavigationState: () => ({ key: 'root' }), router: { navigate: path => navigations.push(path) } },
     './version-updates': { releaseAssetUrl, createVersionPresses, createVersionUpdateChecks, checkLatestRelease: installed => { checks++; return check(installed); } },
@@ -256,6 +269,7 @@ function updateView(check = installed => checkLatestRelease(installed, response(
   };
   Object.assign(modules, {
     '@/learning-context': { useLearning: () => ({ data, demo: false, setSettings }) },
+    '@/version-updates': { repository },
     '@/version-update-view': exports,
     '@/ui': modules['./ui'],
     '@/haptics': modules['./haptics'],
