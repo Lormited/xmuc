@@ -211,6 +211,7 @@ function screen(learning, params, { location = {}, platform = 'android', parent,
       unstable_nativeProps: find(node => node.type === Stack, layout.navigation()).props.unstable_nativeProps });
   }
   function pushAttendance(params) {
+    focused = true;
     route = { key: 'attendance-' + stackState.routes.length, name: 'attendance', params };
     stackState.index = stackState.routes.push(route) - 1;
     nativeScene = stack().props.children.props.children.at(-1).props;
@@ -290,9 +291,9 @@ test('local number receipt leaves school history, cards and worker untouched', a
   assert.deepEqual({ ...app.navigationLog.at(-1).params }, { id: '82' });
   home(node => node.props?.label === '模拟签到，数字签到，去签到').props.onPress();
   assert.equal(app.navigationLog.at(-1).pathname, '/attendance');
-  assert.deepEqual({ ...app.navigationLog.at(-1).params }, { simulationId: app.context.simulation.id });
+  assert.deepEqual({ ...app.navigationLog.at(-1).params }, { simulationId: app.context.simulations[0].id });
   app.rerender();
-  assert.equal(app.find(node => node.props?.label === '查询签到码'), undefined);
+  assert.ok(app.find(node => node.props?.label === '查询签到码'));
   app.enter('9999'); await app.flush();
   assert.equal(app.toasts.at(-1), '签到码不正确');
   app.find(node => node.props?.label === '重新签到').props.onPress(); app.rerender();
@@ -325,13 +326,15 @@ test('debug QR and location simulate permission, receipt and ending on the curre
     app.find(button(method === 'qr' ? '读取模拟二维码' : '确认模拟位置')).props.onPress(); app.rerender();
     if (receipt === 'failed') {
       assert.equal(app.toasts.at(-1), '签到失败');
-      assert.ok(home()(card)); lab()(button('结束模拟签到')).props.onPress(); app.rerender();
+      assert.ok(home()(card));
+      app.close(); app.nativeDismiss();
+      assert.ok(home()(card), 'a failed activity remains available after closing');
     } else {
       assert.ok(app.find(node => node.props?.children === (receipt === 'ended' ? '签到已结束' : '签到成功（模拟）')));
       const panel = app.find(node => node.props?.accessibilityViewIsModal);
       assert.equal(panel.props.style.at(-1).height, 408, method + ' ' + receipt);
     }
-    assert.equal(home()(card), undefined);
+    assert.equal(!!home()(card), receipt === 'failed');
     assert.equal(app.state.history.length, 0); assert.equal(app.state.rollcalls.length, 2);
     assert.deepEqual(answers, []); assert.deepEqual(app.queries, []);
     sheet()(button('发起模拟签到')).props.onPress(); app.rerender();
@@ -340,6 +343,101 @@ test('debug QR and location simulate permission, receipt and ending on the curre
     await app.context.setSettings({ developerMode: true }); app.rerender();
     assert.equal(home()(card), undefined);
   }
+});
+
+test('three local activities settle independently and local queries preserve leading zero without network', async () => {
+  const { app, answers, device } = await realScreen();
+  await app.context.setSettings({ developerModeUnlocked: true, developerMode: true, attendanceCodeQuery: true }); app.rerender();
+  const sheet = () => app.page('../app/simulation-settings.tsx');
+  const home = () => app.page('../app/(tabs)/index.tsx');
+  const button = label => node => node.props?.label === label;
+  const field = () => app.find(node => node.type === 'TextInput');
+  function start(method, outcome, code) {
+    sheet()(node => node.props?.title === method).props.onPress();
+    sheet()(node => node.props?.title === outcome).props.onPress();
+    if (code) sheet()(node => node.props?.accessibilityLabel === '模拟签到码').props.onChangeText(code);
+    sheet()(button('发起模拟签到')).props.onPress(); app.rerender();
+    assert.equal(app.navigationLog.at(-1), '/');
+  }
+  function card(method, index = 0) {
+    return home()(node => button('模拟签到，' + method + '，去签到')(node) && index-- === 0);
+  }
+  function open(method, index) {
+    assert.ok(card(method, index));
+    card(method, index).props.onPress(); app.rerender();
+    return app.navigationLog.at(-1).params.simulationId;
+  }
+  function close() { app.close(); app.nativeDismiss(); }
+  const schoolReads = [];
+  const read = device.read;
+  device.read = (...args) => { schoolReads.push(args[0]); return read(...args); };
+
+  start('四位数字码', '签到成功', '0206');
+  start('四位数字码', '签到已结束', '0049');
+  start('雷达', '签到成功');
+  const first = open('数字签到', 0);
+  app.enter('02'); close();
+  const second = open('数字签到', 1);
+  assert.notEqual(second, first);
+  app.find(button('查询签到码')).props.onPress();
+  app.advance(120); assert.equal(field().props.value, '0');
+  app.advance(120); assert.equal(field().props.value, '00');
+  close();
+  app.advance(1000);
+  assert.ok(card('数字签到', 1), 'closing during query retains the activity');
+  open('雷达签到', 0);
+  app.find(button('允许定位（模拟）')).props.onPress(); app.rerender();
+  app.find(button('确认模拟位置')).props.onPress(); app.rerender();
+  assert.ok(app.find(node => node.props?.children === '签到成功（模拟）'));
+  close();
+  assert.equal(card('雷达签到'), undefined);
+  assert.equal(open('数字签到', 1), second);
+  assert.equal(field().props.value, '');
+  app.find(button('查询签到码')).props.onPress();
+  for (const value of ['0', '00', '004', '0049']) {
+    app.advance(120); assert.equal(field().props.value, value);
+  }
+  app.advance(160);
+  assert.ok(app.find(node => node.props?.children === '签到已结束'));
+  close();
+  assert.equal(card('数字签到', 1), undefined);
+  assert.equal(open('数字签到', 0), first);
+  await app.context.setSettings({ attendanceCodeQuery: false }); app.rerender();
+  assert.equal(app.find(button('查询签到码')), undefined);
+  app.enter('0049');
+  assert.equal(app.toasts.at(-1), '签到码不正确');
+  app.find(button('重新签到')).props.onPress(); app.rerender();
+  app.enter('0206');
+  assert.ok(app.find(node => node.props?.children === '签到成功（模拟）'));
+  close();
+  assert.equal(card('数字签到'), undefined);
+  assert.ok(home()(button('学校返回的活动名称，数字签到，去签到')));
+  assert.equal(app.state.rollcalls.length, 2);
+  assert.equal(app.state.history.length, 0);
+  assert.deepEqual(answers, []);
+  assert.deepEqual(schoolReads, []);
+  assert.deepEqual(app.queries, []);
+  assert.deepEqual(app.uploads, []);
+});
+
+test('disabling developer mode during a simulated query cancels its receipt', async () => {
+  const { app, answers } = await realScreen();
+  await app.context.setSettings({ developerModeUnlocked: true, developerMode: true, attendanceCodeQuery: true }); app.rerender();
+  const sheet = () => app.page('../app/simulation-settings.tsx');
+  const home = () => app.page('../app/(tabs)/index.tsx');
+  const card = node => node.props?.label === '模拟签到，数字签到，去签到';
+  sheet()(node => node.props?.label === '发起模拟签到').props.onPress(); app.rerender();
+  home()(card).props.onPress(); app.rerender();
+  app.find(node => node.props?.label === '查询签到码').props.onPress();
+  app.advance(120);
+  await app.context.setSettings({ developerMode: false }); app.rerender();
+  app.advance(1000);
+  assert.equal(app.find(node => node.props?.children === '签到成功（模拟）'), undefined);
+  assert.equal(home()(card), undefined);
+  assert.equal(app.backRequests, 0);
+  assert.deepEqual(answers, []);
+  assert.deepEqual(app.queries, []);
+  assert.deepEqual(app.uploads, []);
 });
 
 test('the number sheet only gates queries with developer preferences and still uploads successful manual codes', async () => {
@@ -476,7 +574,7 @@ test('dismissing a school notification over a simulation settles only the school
   await app.context.setSettings({ developerModeUnlocked: true, developerMode: true }); app.rerender();
   app.page('../app/simulation-settings.tsx')(node => node.props?.label === '发起模拟签到').props.onPress(); app.rerender();
   app.page('../app/(tabs)/index.tsx')(node => node.props?.label === '模拟签到，数字签到，去签到').props.onPress(); app.rerender();
-  const simulation = app.context.simulation;
+  const simulation = app.context.simulations[0];
   app.enter('02');
   const school = await notificationScreen(app, learning, '81');
   school.transitionEnd(false);
@@ -486,7 +584,7 @@ test('dismissing a school notification over a simulation settles only the school
   school.nativeDismiss(true); app.focus();
   assert.deepEqual(openIds.at(-1), []);
   assert.equal(app.state.attendance['81'], 'success');
-  assert.equal(app.context.simulation.id, simulation.id);
+  assert.equal(app.context.simulations[0].id, simulation.id);
   assert.equal(app.find(node => node.type === 'TextInput').props.value, '02');
   app.enter(simulation.code); await app.flush();
   assert.ok(app.find(node => node.props?.children === '签到成功（模拟）'));

@@ -349,7 +349,13 @@ test('two authorized accounts keep independent caches and sessions across switch
   choices[0].props.onPress();
   assert.equal(app.find(app.accountsPage(true, 'logout'), props => props?.label === '确定').props.disabled, false);
 
+  app.find(app.simulationSheet(), props => props?.label === '发起模拟签到').props.onPress();
   app.find(app.simulationSheet(), props => props?.label === '发起模拟签到').props.onPress(); app.render();
+  assert.equal(app.render().simulations.length, 2);
+  const restartedFixture = fixture(new Map(f.files));
+  await restartedFixture.learning.restore();
+  const restarted = pages(restartedFixture); restarted.render();
+  assert.equal(restarted.attendanceEntry('模拟签到'), undefined, 'restarting clears all simulations');
   assert.ok(app.attendanceEntry('模拟签到'));
   app.todoClock.now = Date.parse('2026-11-17T10:30:00+08:00');
   app.render();
@@ -365,7 +371,8 @@ test('two authorized accounts keep independent caches and sessions across switch
   assert.equal(f.learning.getSnapshot().history.length, 0);
   assert.equal(scheduleModule.schoolScheduleView(f.learning.getSnapshot()).courseFor('3').qqGroup, '123456789');
   app.render();
-  assert.equal(app.attendanceEntry('模拟签到'), undefined, 'switching accounts clears the previous account’s simulation');
+  assert.equal(app.attendanceEntry('模拟签到'), undefined, 'switching accounts clears all previous activities');
+  assert.equal(app.render().simulations.length, 0);
   const home = app.today();
   assert.equal(home.props.title, '11月17日 星期二');
   const carousel = app.find(home, props => props?.horizontal);
@@ -4063,13 +4070,16 @@ for (const development of [true, false]) {
     const { startSimulation } = app.render();
     start().props.onPress();
     startSimulation({ method: 'radar', outcome: 'failed', code: '0000' });
-    assert.equal(app.render().simulation.method, 'number', 'another start before render preserves the initial activity');
     assert.deepEqual(app.navigations.at(-1), ['dismissTo', '/']);
+    app.render();
     assert.ok(app.attendanceEntry('模拟签到'));
-    const current = app.render().simulation;
-    assert.equal(start(), undefined, 'directly opening the sheet while active cannot start again');
-    assert.equal(app.render().startSimulation({ method: 'radar', outcome: 'failed', code: '0000' }), false);
-    assert.equal(app.render().simulation.id, current.id);
+    assert.ok(start(), 'the sheet remains available while simulations are active');
+    assert.equal(app.render().startSimulation({ method: 'radar', outcome: 'failed', code: '0000' }), true);
+    const active = app.render().simulations;
+    assert.deepEqual(Array.from(active, item => item.method), ['number', 'radar', 'radar']);
+    assert.equal(new Set(Array.from(active, item => item.id)).size, 3);
+    assert.ok(entry());
+    assert.equal(app.find(app.lab(), props => props?.label === '结束模拟签到'), undefined);
     assert.ok(app.attendanceEntry('学校签到'));
     toggle().props.onValueChange(false); await tick(); app.render();
     assert.equal(app.attendanceEntry('模拟签到'), undefined);
@@ -4084,6 +4094,24 @@ for (const development of [true, false]) {
     assert.deepEqual(f.calls, []);
   });
 }
+
+test('signing into a new school account clears signed-out simulations', async () => {
+  const f = fixture();
+  await f.learning.restore();
+  await f.learning.setSettings({ developerModeUnlocked: true, developerMode: true });
+  const app = pages(f);
+  app.render();
+  const start = () => app.find(app.simulationSheet(), props => props?.label === '发起模拟签到');
+  start().props.onPress(); start().props.onPress(); app.render();
+  assert.equal(app.render().simulations.length, 2);
+  assert.ok(app.attendanceEntry('模拟签到'));
+  assert.equal(await loginFixture(f), true);
+  app.render();
+  assert.ok(app.render().data.account);
+  assert.equal(app.render().simulations.length, 0);
+  assert.equal(app.attendanceEntry('模拟签到'), undefined);
+  assert.ok(start());
+});
 
 test('release debug settings expose demo data and ordered diagnostics', async () => {
   const f = fixture(), sent = [];
@@ -5005,7 +5033,12 @@ test('T39 logged-out demo opens Today, uses saved appearance and closes without 
   const app = pages(f);
   app.render();
   const todayLogin = () => app.find(app.renderCards(app.today()), props => props?.label === '学校统一登录');
+  const start = () => app.find(app.simulationSheet(), props => props?.label === '发起模拟签到');
+  start().props.onPress(); start().props.onPress(); app.render();
+  assert.equal(app.render().simulations.length, 2);
   const demo = switchDemo(app, '示例数据');
+  assert.equal(app.attendanceEntry('模拟签到'), undefined);
+  assert.equal(demo.startSimulation({ method: 'number', outcome: 'success', code: '0000' }), false);
   assert.equal(todayLogin(), undefined);
   assert.equal(await demo.login(credentials), false);
   const demoProfile = app.renderCards(app.profile());
@@ -5015,6 +5048,7 @@ test('T39 logged-out demo opens Today, uses saved appearance and closes without 
   assert.equal(demo.data.showWeekends, true);
   assert.equal(pages(f).render().data.account, null);
   assert.equal(switchDemo(app, '关闭').data.account, null);
+  assert.equal(app.attendanceEntry('模拟签到'), undefined);
   todayLogin().props.onPress();
   assert.deepEqual(app.navigations.at(-1), ['push', '/login']);
   assert.deepEqual(f.calls, []);
