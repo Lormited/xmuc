@@ -594,6 +594,50 @@ test('dismissing a school notification over a simulation settles only the school
   assert.deepEqual(app.state.attendance, { '81': 'success' });
 });
 
+test('a school notification cancels a simulated code query and allows a local retry', async () => {
+  for (const digits of [1, 4]) {
+    const { app, answers, learning, device } = await realScreen();
+    await app.context.setSettings({ developerModeUnlocked: true, developerMode: true, attendanceCodeQuery: true }); app.rerender();
+    const settings = () => app.page('../app/simulation-settings.tsx');
+    const query = () => app.find(node => node.props?.label === '查询签到码');
+    const field = () => app.find(node => node.type === 'TextInput');
+    settings()(node => node.props?.accessibilityLabel === '模拟签到码').props.onChangeText('0206');
+    settings()(node => node.props?.label === '发起模拟签到').props.onPress(); app.rerender();
+    app.page('../app/(tabs)/index.tsx')(node => node.props?.label === '模拟签到，数字签到，去签到').props.onPress(); app.rerender();
+    const simulation = app.context.simulations[0];
+    const schoolReads = [];
+    const read = device.read;
+    device.read = (...args) => { schoolReads.push(args[0]); return read(...args); };
+
+    query().props.onPress();
+    app.advance(120 * digits);
+    const partial = '0206'.slice(0, digits);
+    assert.equal(field().props.value, partial);
+    const school = await notificationScreen(app, learning, '81');
+    app.advance(1000);
+    assert.equal(field().props.value, partial, 'the covered simulation stops filling');
+    assert.equal(app.timerCount, 0);
+    assert.equal(app.context.simulations[0].id, simulation.id);
+    assert.equal(app.pulses, 0);
+    school.nativeDismiss(); app.focus();
+    assert.equal(query().props.disabled, false);
+    assert.equal(query().props.busy, false);
+    app.enter('02');
+    assert.equal(field().props.value, '02', 'the field accepts input again');
+    query().props.onPress();
+    app.advance(640);
+    assert.ok(app.find(node => node.props?.children === '签到成功（模拟）'));
+    assert.equal(app.context.simulations.length, 0);
+    assert.deepEqual(app.state.attendance, {});
+    assert.deepEqual(answers, []);
+    assert.deepEqual(schoolReads, []);
+    assert.deepEqual(app.queries, []);
+    assert.deepEqual(app.uploads, []);
+    assert.deepEqual(school.queries, []);
+    assert.deepEqual(school.uploads, []);
+  }
+});
+
 test('stacked notification sheets submit independently and remove only the card whose exit finished', async () => {
   for (const outcome of ['success', 'ended', 'failed']) {
     let count = 0;

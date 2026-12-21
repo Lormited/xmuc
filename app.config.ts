@@ -54,7 +54,6 @@ export default () => {
     ...baseConfig,
     name: formal ? '厦课' : '厦课 Dev',
     version,
-    extra: { xmucVariant: variant },
     android: {
       ...baseConfig.android,
       package: formal ? 'lormited.xmuc' : 'lormited.xmuc.dev',

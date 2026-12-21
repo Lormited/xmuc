@@ -21,6 +21,7 @@ import * as scheduleModule from '../src/schedule.ts';
 import * as attendanceModule from '../src/attendance.ts';
 import * as locationModule from '../src/location-attendance.ts';
 import * as qrModule from '../src/qr.ts';
+import * as versionUpdates from '../src/version-updates.ts';
 
 const IDENTITY = 'https://c-identity.xmu.edu.cn/auth/realms/xmu/protocol/openid-connect';
 const JW_APP = 'https://jw.xmu.edu.cn/appShow?appId=4979568947762216';
@@ -2201,12 +2202,12 @@ function pages(f, { development = true, reminders = null } = {}) {
     '@/test-reminders': { sendTestReminder: f.sendTestReminder ?? (async () => true) }, '@/version-update-view': { VersionUpdateDebugRow: 'VersionUpdateDebugRow' } });
   const simulationPage = loadPage('../app/simulation-settings.tsx', pageMocks);
   const versionRows = loadPage('../src/version-update-view.tsx', {
-    react: { ...react, useContext: () => ({ formal: true, press: unlock => unlock() }) },
+    react: { ...react, useContext: () => ({ press: unlock => unlock() }) },
     'react-native': native, 'expo-constants': { __esModule: true, default: { expoConfig: { version: '0.2.0' } } },
     'expo': { requireOptionalNativeModule: () => null }, 'expo-router': { router },
     './haptics': haptics, './version-updates': {}, './ui': ui, './system-toast': systemToast,
   });
-  const aboutPage = loadPage('../app/about.tsx', { ...pageMocks, '@/haptics': haptics, '@/version-update-view': versionRows });
+  const aboutPage = loadPage('../app/about.tsx', { ...pageMocks, '@/haptics': haptics, '@/version-update-view': versionRows, '@/version-updates': versionUpdates });
   const historyPage = loadPage('../app/history.tsx', { ...pageMocks, react: { ...react, useMemo: memo },
     '@/learning': learningViews, '@/swipe-pages': { SwipePages: 'SwipePages' } });
   let accountsFocused = true, accountsMode;

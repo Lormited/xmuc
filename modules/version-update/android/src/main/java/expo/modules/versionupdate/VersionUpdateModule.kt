@@ -24,6 +24,7 @@ class VersionUpdateModule : Module() {
   private val context: Context get() = checkNotNull(appContext.reactContext).applicationContext
   private val manager: DownloadManager get() = checkNotNull(context.getSystemService(DownloadManager::class.java))
   private val releaseUrl = Regex("https://github\\.com/Lormited/xmuc/releases/download/v((?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]{0,2})\\.(?:0|[1-9][0-9]{0,2}))/xmuc-v\\1-android\\.apk")
+  private val legacyReleasePrefix = Regex("^https://github\\.com/Lormited/xmu-commute/releases/download/")
   private val apkMime = "application/vnd.android.package-archive"
   private var receiverContext: Context? = null
 
@@ -87,7 +88,7 @@ class VersionUpdateModule : Module() {
     manager.query(DownloadManager.Query())?.use { rows ->
       while (rows.moveToNext()) {
         val url = rows.getString(rows.getColumnIndexOrThrow(DownloadManager.COLUMN_URI))
-        val version = releaseVersion(url) ?: continue
+        val version = releaseVersion(url.replaceFirst(legacyReleasePrefix, "https://github.com/Lormited/xmuc/releases/download/")) ?: continue
         val code = versionCode(version)
         if (code !in 1..2_100_000_000L) continue
         val id = rows.getLong(rows.getColumnIndexOrThrow(DownloadManager.COLUMN_ID))
