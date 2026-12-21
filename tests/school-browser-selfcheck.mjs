@@ -2316,6 +2316,7 @@ function pages(f, { development = true, reminders = null } = {}) {
       });
       return expand(page.default());
     },
+    appearance() { return loadPage('../app/appearance.tsx', { ...pageMocks, '@/style-options': styleOptions }).default(); },
     lab() { cursor = 160; return labPage.default(); },
     simulationSheet() { cursor = 165; return simulationPage.default(); },
     courseList: (preview = false) => courseList.CourseList({ preview }),
@@ -2832,14 +2833,22 @@ test('course cards and bottom-tab changes vibrate once; style choices retain the
   assert.equal(app.pulses, before);
   assert.deepEqual(tabs, ['schedule', 'learning', 'profile']);
   assert.ok(app.find(app.stylePage('debug-choice'), props => props?.children === '请先开启开发者模式。'));
+  assert.equal(app.find(app.about(), props => props?.title === '外观切换'), undefined);
   await app.render().setSettings({ developerModeUnlocked: true, developerMode: true }); app.render();
+  const aboutRows = app.find(app.about(), props => React.Children.toArray(props?.children).some(row => row.props?.title === '开发者模式'));
+  assert.deepEqual(React.Children.toArray(aboutRows.props.children).slice(-4).map(row => row.props.title), ['开发者模式', '签到码共享', '外观切换', '调试设置']);
+  app.find(app.about(), props => props?.title === '外观切换').props.onPress();
+  assert.deepEqual(app.navigations.at(-1), ['push', '/appearance']);
+  const appearance = app.appearance();
+  assert.equal(appearance.props.title, '外观切换');
+  assert.deepEqual(React.Children.toArray(appearance.props.children.props.children).map(row => row.props.title), ['账号卡片', '课程样式', '作业样式', '冲突课程样式']);
   for (const [page, heading, title, field, value] of [
     ['debug-choice', '账号卡片', '原版 · 学号在上', 'accountCardStyle', 'original'],
     ['course-styles', '课程样式', '双列卡片', 'courseStyle', 'grid'],
     ['conflict-styles', '冲突课程样式', '重叠', 'conflictStyle', 'stack'],
     ['list-styles', '作业样式', '独立浅底', 'listStyle', 'soft'],
   ]) {
-    const row = () => app.find(app.lab(), props => props?.title === heading);
+    const row = () => app.find(app.appearance(), props => props?.title === heading);
     row().props.onPress();
     assert.deepEqual(app.navigations.at(-1), ['push', '/' + page]);
     const sheet = app.stylePage(page);
@@ -2854,6 +2863,12 @@ test('course cards and bottom-tab changes vibrate once; style choices retain the
     assert.equal(row().props.value, title);
     assert.ok(app.find(app.stylePage(page), props => props?.title === title).props.selected);
   }
+  const toggle = () => app.find(app.about(), props => props?.title === '开发者模式').props.trailing;
+  toggle().props.onValueChange(false); await tick(); app.render();
+  assert.equal(app.find(app.about(), props => props?.title === '外观切换'), undefined);
+  assert.equal(app.find(app.appearance(), props => props?.title === '账号卡片'), undefined);
+  toggle().props.onValueChange(true); await tick(); app.render();
+  assert.deepEqual(React.Children.toArray(app.appearance().props.children.props.children).map(row => row.props.value), ['原版 · 学号在上', '双列卡片', '独立浅底', '重叠']);
   for (const [page, label, target] of [
     ['debug-choice', '查看效果', '/profile'], ['conflict-styles', '查看课表', '/schedule'],
   ]) {
@@ -4007,16 +4022,19 @@ test('developer mode is unlocked from About and persists globally after closing 
   const app = pages(f); app.render();
   const row = title => app.find(app.about(), props => props?.title === title);
   assert.equal(row('开发者模式'), undefined);
+  assert.equal(row('签到码共享'), undefined);
   assert.equal(row('调试设置'), undefined);
   const version = app.find(app.about(), props => typeof props?.onUnlock === 'function');
   version.props.onUnlock(); await tick(); app.render();
   assert.equal(row('开发者模式').props.trailing.props.value, true);
   assert.ok(row('调试设置'));
-  const query = app.find(app.lab(), props => props?.title === '签到码查询');
+  const query = row('签到码共享');
+  assert.equal(query.props.trailing.props.accessibilityLabel, '签到码共享');
   assert.equal(query.props.trailing.props.value, false);
   query.props.trailing.props.onValueChange(true); await tick(); app.render();
   row('开发者模式').props.trailing.props.onValueChange(false); await tick(); app.render();
   assert.equal(row('开发者模式').props.trailing.props.value, false);
+  assert.equal(row('签到码共享'), undefined);
   assert.equal(row('调试设置'), undefined);
   assert.equal(app.find(app.lab(), (_props, node) => node.type === 'VersionUpdateDebugRow'), undefined);
   const reopened = fixture(f.files); await reopened.learning.restore();
@@ -4026,6 +4044,7 @@ test('developer mode is unlocked from About and persists globally after closing 
   assert.equal(reopened.learning.getSnapshot().attendanceCodeQuery, true);
   toggle.props.onValueChange(true); await tick(); next.render();
   assert.ok(next.find(next.about(), props => props?.title === '调试设置'));
+  assert.equal(next.find(next.about(), props => props?.title === '签到码共享').props.trailing.props.value, true);
 });
 
 for (const development of [true, false]) {
@@ -4094,7 +4113,7 @@ test('signing into a new school account clears signed-out simulations', async ()
   assert.ok(start());
 });
 
-test('release debug settings expose appearance, reminder tests and local attendance', async () => {
+test('release debug settings expose demo data and ordered diagnostics', async () => {
   const f = fixture(), sent = [];
   f.sendTestReminder = async kind => { sent.push(kind); return true; };
   const app = pages(f, { development: false, reminders: { sync: async () => true, set: async () => true } });
@@ -4106,9 +4125,12 @@ test('release debug settings expose appearance, reminder tests and local attenda
   assert.deepEqual(context.data.rollcalls, []);
   const lab = app.lab();
   const labRows = React.Children.toArray(lab.props.children);
-  assert.equal(labRows[0].props.children, '外观');
-  assert.ok(labRows.some(node => node.props.children === '诊断'));
-  for (const title of ['账号卡片', '课程样式', '作业样式', '冲突课程样式', '签到码查询']) assert.ok(app.find(lab, props => props?.title === title));
+  assert.deepEqual(labRows.filter(node => node.props.accessibilityRole === 'header').map(node => node.props.children), ['诊断']);
+  assert.ok(app.find(lab, props => props?.children === '演示数据'));
+  const diagnosis = labRows[labRows.findIndex(node => node.props.children === '诊断') + 1];
+  assert.deepEqual(React.Children.toArray(diagnosis.props.children).map(node => node.type === 'VersionUpdateDebugRow' ? '模拟发现新版本' : node.props.title),
+    ['模拟发现新版本', '发起模拟签到', '发起签到提醒', '发起考试提醒', '发起课前提醒']);
+  for (const title of ['账号卡片', '课程样式', '作业样式', '冲突课程样式', '签到码共享', '签到码查询']) assert.equal(app.find(lab, props => props?.title === title), undefined);
   for (const [title, kind] of [['发起签到提醒', 'attendance'], ['发起考试提醒', 'exam'], ['发起课前提醒', 'class']]) {
     const action = app.find(app.lab(), props => props?.title === title);
     assert.equal(action.props.disabled, false);
@@ -5145,14 +5167,18 @@ test('T39 profile prevents changes and private log access while keeping the exit
   assert.deepEqual(app.navigations.at(-1), ['push', '/about']);
   assert.equal(app.find(app.about(), props => props?.title === '查看日志'), undefined);
   assert.equal(app.find(app.about(), props => props?.onAutomaticChange), undefined);
+  for (const title of ['开发者模式', '签到码共享', '外观切换']) assert.equal(app.find(app.about(), props => props?.title === title), undefined);
   app.find(app.about(), props => props?.title === '调试设置').props.onPress();
   assert.deepEqual(app.navigations.at(-1), ['push', '/lab']);
+  assert.equal(app.find(app.lab(), props => props?.children === '诊断'), undefined);
+  assert.equal(app.find(app.lab(), props => props?.title === '发起模拟签到'), undefined);
   assert.equal(app.find(app.lab(), props => props?.title === '发起签到提醒'), undefined);
   const demo = app.render();
   assert.equal(await demo.setSettings({ showWeekends: true }), false);
   assert.equal(await demo.logout([recoveryAccount.lntId]), false);
   assert.deepEqual(f.files, saved);
   assert.equal(switchDemo(app, '关闭').data.account.lntId, recoveryAccount.lntId);
+  for (const title of ['开发者模式', '签到码共享', '外观切换', '调试设置']) assert.ok(app.find(app.about(), props => props?.title === title));
 });
 
 test('foreground keeps the demo day and leaves reminders alone', async () => {
