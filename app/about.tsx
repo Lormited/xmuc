@@ -8,8 +8,12 @@ import { showSystemToast } from '@/system-toast';
 
 export default function About() {
   const { data, demo, setSettings } = useLearning();
-  async function enableDeveloperMode(enabled: boolean) {
-    await setSettings({ developerModeUnlocked: true, developerMode: enabled });
+  function enableDeveloperMode(enabled: boolean) {
+    return setSettings({ developerModeUnlocked: true, developerMode: enabled });
+  }
+  async function unlockDeveloperMode() {
+    if (data.developerMode) showSystemToast('已处于开发者模式');
+    else if (await enableDeveloperMode(true)) showSystemToast('开发者模式已开启');
   }
   return <DetailScreen title="关于">
     <View style={{ gap: 6, alignItems: 'center' }}>
@@ -18,7 +22,7 @@ export default function About() {
       <Text style={[s.body, { textAlign: 'center' }]}>把厦门大学分散的功能，装进一个好看的 App 里。</Text>
     </View>
     <RowGroup>
-      {!demo && <CurrentVersionRow onUnlock={() => { void enableDeveloperMode(true); }} />}
+      {!demo && <CurrentVersionRow onUnlock={() => { void unlockDeveloperMode(); }} />}
       {!demo && <SettingRow haptic icon="logo-github" title="GitHub 仓库" description="github.com/Lormited/xmuc" onPress={() => { void Linking.openURL('https://github.com/Lormited/xmuc').catch(() => showSystemToast('无法打开仓库')); }} />}
       {!demo && <AutomaticUpdateRow automatic={data.ready ? data.autoCheckUpdates : undefined} onAutomaticChange={enabled => { void setSettings({ autoCheckUpdates: enabled }); }} />}
       {!demo && <SettingRow haptic icon="document-text-outline" title="查看日志" last={!data.developerModeUnlocked} onPress={() => router.push('/runtime-logs')} />}

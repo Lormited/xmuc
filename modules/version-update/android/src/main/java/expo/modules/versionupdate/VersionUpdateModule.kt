@@ -23,7 +23,7 @@ import expo.modules.kotlin.modules.ModuleDefinition
 class VersionUpdateModule : Module() {
   private val context: Context get() = checkNotNull(appContext.reactContext).applicationContext
   private val manager: DownloadManager get() = checkNotNull(context.getSystemService(DownloadManager::class.java))
-  private val releaseUrl = Regex("https://github\\.com/Lormited/xmu-commute/releases/download/v((?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]{0,2})\\.(?:0|[1-9][0-9]{0,2}))/xmuc-v\\1-android\\.apk")
+  private val releaseUrl = Regex("https://github\\.com/Lormited/xmuc/releases/download/v((?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]{0,2})\\.(?:0|[1-9][0-9]{0,2}))/xmuc-v\\1-android\\.apk")
   private val apkMime = "application/vnd.android.package-archive"
   private var receiverContext: Context? = null
 

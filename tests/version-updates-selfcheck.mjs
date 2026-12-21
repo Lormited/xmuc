@@ -9,7 +9,7 @@ import { Fragment, jsx, jsxs } from 'react/jsx-runtime';
 import { ES2022, transpileSource } from './test-module.mjs';
 import { checkLatestRelease, createVersionUpdateChecks, createVersionPresses, releaseAssetName, releaseAssetUrl, versionCode } from '../src/version-updates.ts';
 
-const assetFor = version => ({ name: releaseAssetName(version), browser_download_url: releaseAssetUrl(version) });
+const assetFor = version => ({ name: `xmuc-v${version}-android.apk`, browser_download_url: `https://github.com/Lormited/xmuc/releases/download/v${version}/xmuc-v${version}-android.apk` });
 const latest = { tag_name: 'v0.10.0', draft: false, prerelease: false, body: '更新内容\n修复问题', assets: [assetFor('0.10.0')] };
 const packageVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url))).version;
 const { default: appConfig } = await import('../app.config.ts');
@@ -33,13 +33,23 @@ assert.deepEqual(releaseConfig.android.blockedPermissions, [
   'android.permission.WRITE_EXTERNAL_STORAGE',
 ]);
 assert.equal(releaseAssetName('0.10.0'), 'xmuc-v0.10.0-android.apk');
-assert.equal(releaseAssetUrl('0.10.0'), 'https://github.com/Lormited/xmu-commute/releases/download/v0.10.0/xmuc-v0.10.0-android.apk');
+assert.equal(releaseAssetUrl('0.10.0'), 'https://github.com/Lormited/xmuc/releases/download/v0.10.0/xmuc-v0.10.0-android.apk');
 const nativeSource = readFileSync(new URL('../modules/version-update/android/src/main/java/expo/modules/versionupdate/VersionUpdateModule.kt', import.meta.url), 'utf8');
 assert.ok(nativeSource.includes('xmuc-v\\\\1-android\\\\.apk'));
 assert.match(nativeSource, /xmuc-v\$version-android\.apk/);
 assert.doesNotMatch(nativeSource, /xmuc-v1\.apk/);
+const nativeReleaseUrl = new RegExp('^' + JSON.parse(nativeSource.match(/private val releaseUrl = Regex\((".+")\)/)[1]) + '$');
+assert.ok(nativeReleaseUrl.test(assetFor('0.10.0').browser_download_url));
+for (const invalidUrl of [
+  assetFor('0.10.0').browser_download_url.replace('/xmuc/', '/xmu-commute/'),
+  assetFor('0.10.0').browser_download_url.replace('github.com', 'example.com'),
+  assetFor('0.10.0').browser_download_url.replace('v0.10.0-android.apk', 'v0.11.0-android.apk'),
+  assetFor('0.10.0').browser_download_url.replace('-android.apk', '-android-dev.apk'),
+]) {
+  assert.equal(nativeReleaseUrl.test(invalidUrl), false);
+}
 const response = data => async (url, options) => {
-  assert.equal(url, 'https://api.github.com/repos/Lormited/xmu-commute/releases/latest');
+  assert.equal(url, 'https://api.github.com/repos/Lormited/xmuc/releases/latest');
   assert.equal(options.headers.Accept, 'application/vnd.github+json');
   return new Response(JSON.stringify(data), { status: 200 });
 };
@@ -56,6 +66,14 @@ assert.equal(await checkLatestRelease('0.10.0', response(latest)), null);
 assert.equal(await checkLatestRelease('1.0.0', response(latest)), null);
 for (const invalid of [{ ...latest, draft: true }, { ...latest, prerelease: true }, { ...latest, tag_name: 'v0.10.0-beta' }, { ...latest, assets: [] }, { ...latest, assets: [{ name: 'xmuc-v1.apk' }] }, { ...latest, assets: [assetFor('0.11.0')] }]) {
   await assert.rejects(checkLatestRelease('0.1.0', response(invalid)));
+}
+for (const asset of [
+  { ...assetFor('0.10.0'), name: 'xmuc-v0.10.0-android-dev.apk' },
+  { ...assetFor('0.10.0'), browser_download_url: assetFor('0.10.0').browser_download_url.replace('/xmuc/', '/xmu-commute/') },
+  { ...assetFor('0.10.0'), browser_download_url: assetFor('0.11.0').browser_download_url },
+  { ...assetFor('0.10.0'), browser_download_url: assetFor('0.10.0').browser_download_url + '?unexpected=1' },
+]) {
+  await assert.rejects(checkLatestRelease('0.1.0', response({ ...latest, assets: [asset] })), /Invalid formal release/);
 }
 await assert.rejects(checkLatestRelease('0.1.0', async () => new Response(null, { status: 403 })));
 assert.equal(await checkLatestRelease('0.1.0', async () => new Response(null, { status: 404 })), null);
@@ -167,8 +185,10 @@ try {
   mock.timers.reset();
 }
 function updateView(check = installed => checkLatestRelease(installed, response(latest)), variant = 'release') {
-  const alerts = [], nativeToasts = [], navigations = [], automaticChanges = [];
+  const alerts = [], nativeToasts = [], navigations = [], automaticChanges = [], links = [];
   const providerHooks = [], sheetHooks = [];
+  const data = { ready: true, autoCheckUpdates: true, developerModeUnlocked: false, developerMode: false };
+  let saveFails = false;
   let context, hooks, cursor, task = null, checks = 0, downloads = 0, installs = 0, unlocks = 0, feedback = 0, reads = 0;
   const appStateListeners = new Set();
   const appState = { currentState: 'active', addEventListener(_event, listener) { appStateListeners.add(listener); return { remove: () => appStateListeners.delete(listener) }; } };
@@ -210,6 +230,7 @@ function updateView(check = installed => checkLatestRelease(installed, response(
     'react-native': {
       Platform: { OS: 'android' }, AppState: appState,
       Switch: 'Switch', Text: 'Text', View: 'View',
+      Linking: { openURL: async url => { links.push(url); } },
       Alert: { alert: (...args) => alerts.push(args) },
       ToastAndroid: { SHORT: 0, show: (...args) => nativeToasts.push(args) },
     },
@@ -217,7 +238,7 @@ function updateView(check = installed => checkLatestRelease(installed, response(
     'expo': { requireOptionalNativeModule: () => native },
     'expo-router': { useRootNavigationState: () => ({ key: 'root' }), router: { navigate: path => navigations.push(path) } },
     './version-updates': { releaseAssetUrl, createVersionPresses, createVersionUpdateChecks, checkLatestRelease: installed => { checks++; return check(installed); } },
-    './ui': { SettingRow: 'SettingRow', SheetScreen: 'SheetScreen', Button: 'Button', Note: 'Note', c: {}, s: {} },
+    './ui': { AppIcon: 'AppIcon', SettingRow: 'SettingRow', DetailScreen: 'DetailScreen', RowGroup: 'RowGroup', SheetScreen: 'SheetScreen', Button: 'Button', Note: 'Note', c: {}, s: {} },
     './haptics': { withLightFeedback: action => value => { feedback++; action(value); } },
   };
   const exports = {};
@@ -225,16 +246,27 @@ function updateView(check = installed => checkLatestRelease(installed, response(
   runInNewContext(transpileSource('../src/system-toast.ts', ES2022), { exports: modules['./system-toast'], require: name => modules[name] });
   const source = transpileSource('../src/version-update-view.tsx', ES2022);
   runInNewContext(source, { exports, require: name => modules[name], alert: message => alerts.push([message]), setTimeout, clearTimeout });
+  const about = {};
+  const setSettings = async patch => {
+    if (saveFails) return false;
+    if ('autoCheckUpdates' in patch) automaticChanges.push(patch.autoCheckUpdates);
+    if (patch.developerMode) unlocks++;
+    Object.assign(data, patch);
+    return true;
+  };
+  Object.assign(modules, {
+    '@/learning-context': { useLearning: () => ({ data, demo: false, setSettings }) },
+    '@/version-update-view': exports,
+    '@/ui': modules['./ui'],
+    '@/haptics': modules['./haptics'],
+    '@/system-toast': modules['./system-toast'],
+  });
+  runInNewContext(transpileSource('../app/about.tsx', ES2022), { exports: about, require: name => modules[name] });
   function provider(automatic = false) {
     hooks = providerHooks; cursor = 0;
     context = exports.VersionUpdateProvider({ automatic, children: null }).props.value;
   }
-  function settings() {
-    return [
-      exports.CurrentVersionRow({ onUnlock: () => unlocks++ }),
-      exports.AutomaticUpdateRow({ automatic: true, onAutomaticChange: enabled => automaticChanges.push(enabled) }),
-    ];
-  }
+  const aboutPage = () => about.default();
   function sheet() {
     provider();
     hooks = sheetHooks; cursor = 0;
@@ -243,13 +275,17 @@ function updateView(check = installed => checkLatestRelease(installed, response(
   function find(node, predicate) {
     if (!node || typeof node !== 'object') return;
     if (predicate(node)) return node;
+    if (typeof node.type === 'function') return find(node.type(node.props), predicate);
     for (const child of [node.props?.children].flat(Infinity)) {
       const match = find(child, predicate);
       if (match) return match;
     }
   }
   return {
-    provider, settings, sheet, find, native, alerts, nativeToasts, navigations, automaticChanges,
+    provider, sheet, find, native, alerts, nativeToasts, navigations, automaticChanges, links,
+    about: aboutPage,
+    get data() { return data; },
+    failSave() { saveFails = true; },
     debugRow: () => exports.VersionUpdateDebugRow(),
     get checks() { return checks; },
     get reads() { return reads; },
@@ -260,112 +296,149 @@ function updateView(check = installed => checkLatestRelease(installed, response(
     get installs() { return installs; },
     get task() { return task; },
     unmountSheet() { for (const hook of sheetHooks) hook.cleanup?.(); sheetHooks.length = 0; },
-    press() { settings()[0].props.onPress(); },
+    press() { find(aboutPage(), node => node.props?.title === '当前版本').props.onPress(); },
   };
 }
 mock.timers.enable({ apis: ['setTimeout'] });
 try {
   const tick = async (ms = 0) => { mock.timers.tick(ms); await new Promise(resolve => setImmediate(resolve)); };
-  const dev = updateView(undefined, 'dev');
-  dev.provider(true); await tick();
-  dev.provider(false); await tick();
-  dev.press(); await tick(500);
-  assert.equal(dev.checks, 0);
-  assert.equal(dev.reads, 0);
-  assert.deepEqual(dev.nativeToasts, []);
-  assert.equal(dev.downloads, 0);
-  const app = updateView();
-  app.provider(false); await tick();
-  assert.equal(app.checks, 0);
-  assert.equal(app.reads, 1);
-  for (const automatic of [true, false, true, false]) {
-    app.provider(automatic); await tick();
-  }
-  assert.equal(app.reads, 1, 'the startup download scan does not repeat when the setting changes');
-  assert.equal(app.checks, 0, 'changing the setting does not start an online check');
-  const settings = app.settings();
-  settings[1].props.trailing.props.onValueChange(false);
-  assert.deepEqual(app.automaticChanges, [false]);
-  assert.equal(app.feedback, 1);
-  assert.equal(settings[0].props.title, '当前版本');
-  assert.equal(settings[0].props.icon, 'information-circle-outline');
-  assert.equal(settings[0].props.haptic, true);
-  assert.equal(settings[0].props.value, '0.9.99');
-  app.press();
-  assert.deepEqual(app.navigations, []);
-  await tick(500);
-  assert.deepEqual(app.navigations, ['/version-update']);
-  assert.equal(app.checks, 1);
-  let sheet = app.sheet();
-  assert.equal(sheet.type, 'SheetScreen');
-  assert.equal(sheet.props.height, 'auto');
   const hasText = (node, value) => node.type === 'Text' && [node.props.children].flat(Infinity).join('') === value;
-  assert.ok(app.find(sheet, node => hasText(node, '厦课 0.10.0')));
-  assert.ok(app.find(sheet, node => node.props?.children === latest.body));
-  const button = label => app.find(app.sheet(), node => node.props?.label === label);
-  async function checkActionFailure(label, method, message) {
-    mock.method(app.native, method, async () => { throw Error(method); }, { times: 1 });
-    button(label).props.onPress();
-    assert.equal(button(label).props.busy, true);
+  for (const variant of ['dev', 'release']) {
+    const app = updateView(undefined, variant);
+    app.provider(false); await tick();
+    assert.equal(app.checks, 0);
+    assert.equal(app.reads, 1);
+    for (const automatic of [true, false, true, false]) {
+      app.provider(automatic); await tick();
+    }
+    assert.equal(app.reads, 1, 'the startup download scan does not repeat when the setting changes');
+    assert.equal(app.checks, 0, 'changing the setting does not start an online check');
+    const settings = app.about();
+    app.find(settings, node => node.props?.title === '自动检查更新').props.trailing.props.onValueChange(false);
+    assert.deepEqual(app.automaticChanges, [false]);
+    assert.equal(app.feedback, 1);
+    const versionRow = app.find(settings, node => node.props?.title === '当前版本');
+    assert.equal(versionRow.props.icon, 'information-circle-outline');
+    assert.equal(versionRow.props.haptic, true);
+    assert.equal(versionRow.props.value, '0.9.99');
+    app.press();
+    assert.deepEqual(app.navigations, []);
+    await tick(500);
+    assert.deepEqual(app.navigations, ['/version-update']);
+    assert.equal(app.checks, 1);
+    let sheet = app.sheet();
+    assert.equal(sheet.type, 'SheetScreen');
+    assert.equal(sheet.props.height, 'auto');
+    assert.ok(app.find(sheet, node => hasText(node, '厦课 0.10.0')));
+    assert.ok(app.find(sheet, node => node.props?.children === latest.body));
+    const button = label => app.find(app.sheet(), node => node.props?.label === label);
+    async function checkActionFailure(label, method, message) {
+      mock.method(app.native, method, async () => { throw Error(method); }, { times: 1 });
+      button(label).props.onPress();
+      assert.equal(button(label).props.busy, true);
+      await tick();
+      assert.equal(button(label).props.busy, false);
+      assert.deepEqual(app.nativeToasts.at(-1), [message, 0]);
+      assert.equal(app.find(app.sheet(), node => node.type === 'Note' && node.props.children === message), undefined);
+    }
+    await checkActionFailure('下载', 'download', '下载启动失败');
+    button('下载').props.onPress();
     await tick();
-    assert.equal(button(label).props.busy, false);
-    assert.deepEqual(app.nativeToasts.at(-1), [message, 0]);
-    assert.equal(app.find(app.sheet(), node => node.type === 'Note' && node.props.children === message), undefined);
-  }
-  await checkActionFailure('下载', 'download', '下载启动失败');
-  button('下载').props.onPress();
-  await tick();
-  sheet = app.sheet();
-  assert.equal(app.task.version, '0.10.0');
-  assert.ok(app.find(sheet, node => hasText(node, '15%')));
-  await tick();
-  assert.equal(button('取消下载'), undefined);
-  app.task.progress = 60; await tick(700);
-  assert.ok(app.find(app.sheet(), node => hasText(node, '60%')));
-  const reads = app.reads;
-  app.setAppState('background');
-  app.task.progress = 65; await tick(1700);
-  assert.equal(app.reads, reads);
-  app.setAppState('active'); await tick();
-  assert.ok(app.find(app.sheet(), node => hasText(node, '65%')));
-  app.unmountSheet();
-  app.press(); await tick(500);
-  assert.equal(app.checks, 1);
-  assert.equal(app.downloads, 1);
-  assert.ok(app.find(app.sheet(), node => hasText(node, '65%')));
-  app.unmountSheet();
-  app.task.status = 'failed';
-  app.press(); await tick(500);
-  button('重新下载').props.onPress(); await tick();
-  assert.equal(app.downloads, 2);
-  app.unmountSheet();
-  app.task.status = 'downloaded'; app.task.progress = 100;
-  app.press(); await tick(500);
-  await checkActionFailure('安装', 'install', '无法打开安装界面');
-  button('安装').props.onPress(); await tick();
-  button('安装').props.onPress(); await tick();
-  assert.equal(app.installs, 2);
-  assert.equal(app.downloads, 2);
-  app.unmountSheet();
+    sheet = app.sheet();
+    assert.equal(app.task.version, '0.10.0');
+    assert.ok(app.find(sheet, node => hasText(node, '15%')));
+    await tick();
+    assert.equal(button('取消下载'), undefined);
+    app.task.progress = 60; await tick(700);
+    assert.ok(app.find(app.sheet(), node => hasText(node, '60%')));
+    const reads = app.reads;
+    app.setAppState('background');
+    app.task.progress = 65; await tick(1700);
+    assert.equal(app.reads, reads);
+    app.setAppState('active'); await tick();
+    assert.ok(app.find(app.sheet(), node => hasText(node, '65%')));
+    app.unmountSheet();
+    app.press(); await tick(500);
+    assert.equal(app.checks, 1);
+    assert.equal(app.downloads, 1);
+    assert.ok(app.find(app.sheet(), node => hasText(node, '65%')));
+    app.unmountSheet();
+    app.task.status = 'failed';
+    app.press(); await tick(500);
+    button('重新下载').props.onPress(); await tick();
+    assert.equal(app.downloads, 2);
+    app.unmountSheet();
+    app.task.status = 'downloaded'; app.task.progress = 100;
+    app.press(); await tick(500);
+    await checkActionFailure('安装', 'install', '无法打开安装界面');
+    button('安装').props.onPress(); await tick();
+    button('安装').props.onPress(); await tick();
+    assert.equal(app.installs, 2);
+    assert.equal(app.downloads, 2);
+    app.unmountSheet();
+    if (variant === 'dev') {
+      app.press(); await tick(500);
+      assert.ok(button('安装'), 'the existing download remains available to the unchanged Dev version');
+      assert.equal(app.checks, 1);
+      assert.equal(app.downloads, 2);
+      app.unmountSheet();
+    }
 
-  const automatic = updateView(installed => checkLatestRelease(installed, response({ ...latest, body: null })));
-  automatic.provider(true); await tick();
-  assert.deepEqual(automatic.navigations, ['/version-update']);
-  const emptySheet = automatic.sheet();
-  assert.ok(automatic.find(emptySheet, node => node.props?.label === '下载'));
-  assert.equal(automatic.find(emptySheet, node => node.type === 'Text' && node.props?.children === ''), undefined);
+    const unlock = updateView(undefined, variant);
+    unlock.provider(false); await tick();
+    const tapEight = async () => {
+      for (let index = 0; index < 8; index++) { unlock.press(); await tick(100); }
+      await tick(500);
+      assert.equal(unlock.checks, 0, 'eight consecutive taps do not request a release');
+    };
+    await tapEight();
+    assert.equal(unlock.data.developerModeUnlocked, true);
+    assert.equal(unlock.data.developerMode, true);
+    assert.equal(unlock.unlocks, 1);
+    assert.deepEqual(unlock.nativeToasts, [['开发者模式已开启', 0]]);
+    await tapEight();
+    assert.equal(unlock.unlocks, 1);
+    assert.deepEqual(unlock.nativeToasts.at(-1), ['已处于开发者模式', 0]);
+    unlock.find(unlock.about(), node => node.props?.title === '开发者模式').props.trailing.props.onValueChange(false);
+    await tick();
+    assert.equal(unlock.data.developerMode, false);
+    assert.equal(unlock.nativeToasts.length, 2, 'turning off developer mode is silent');
+    await tapEight();
+    assert.equal(unlock.data.developerMode, true);
+    assert.deepEqual(unlock.nativeToasts.at(-1), ['开发者模式已开启', 0]);
+    unlock.find(unlock.about(), node => node.props?.title === 'GitHub 仓库').props.onPress();
+    await tick();
+    assert.deepEqual(unlock.links, ['https://github.com/Lormited/xmuc']);
 
-  for (const [check, message] of [
-    [async () => null, '已是最新版本'],
-    [async () => { throw Error('offline'); }, '检查更新失败'],
-  ]) {
-    const result = updateView(check);
-    result.provider(true); await tick();
-    assert.deepEqual(result.nativeToasts, [], 'automatic checks without an update stay silent');
-    result.press(); await tick(500);
-    assert.deepEqual(result.nativeToasts, [[message, 0]]);
-    assert.deepEqual(result.navigations, []);
-    assert.deepEqual(result.alerts, []);
+    const failedUnlock = updateView(undefined, variant);
+    failedUnlock.provider(false); await tick();
+    failedUnlock.failSave();
+    for (let index = 0; index < 8; index++) { failedUnlock.press(); await tick(100); }
+    await tick(500);
+    assert.equal(failedUnlock.data.developerMode, false);
+    assert.deepEqual(failedUnlock.nativeToasts, []);
+    assert.equal(failedUnlock.checks, 0);
+
+    const automatic = updateView(installed => checkLatestRelease(installed, response({ ...latest, body: null })), variant);
+    automatic.provider(true); await tick();
+    assert.deepEqual(automatic.navigations, ['/version-update']);
+    const emptySheet = automatic.sheet();
+    assert.ok(automatic.find(emptySheet, node => node.props?.label === '下载'));
+    assert.equal(automatic.find(emptySheet, node => node.type === 'Text' && node.props?.children === ''), undefined);
+
+    for (const [check, message] of [
+      [installed => checkLatestRelease(installed, response({ ...latest, tag_name: 'v0.9.99', assets: [assetFor('0.9.99')] })), '已是最新版本'],
+      [installed => checkLatestRelease(installed, async () => new Response(null, { status: 503 })), '检查更新失败'],
+      [installed => checkLatestRelease(installed, response({ ...latest, assets: [{ ...assetFor('0.10.0'), name: 'xmuc-v0.10.0-android-dev.apk' }] })), '检查更新失败'],
+    ]) {
+      const result = updateView(check, variant);
+      result.provider(true); await tick();
+      assert.deepEqual(result.nativeToasts, [], 'automatic checks without an update stay silent');
+      result.press(); await tick(500);
+      assert.deepEqual(result.nativeToasts, [[message, 0]]);
+      assert.deepEqual(result.navigations, []);
+      assert.deepEqual(result.alerts, []);
+    }
   }
 
   const simulated = updateView();

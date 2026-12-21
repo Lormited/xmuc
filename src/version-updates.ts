@@ -1,4 +1,4 @@
-const repository = 'Lormited/xmu-commute';
+const repository = 'Lormited/xmuc';
 const releaseApi = `https://api.github.com/repos/${repository}/releases/latest`;
 
 export function versionCode(version: string): number | null {
