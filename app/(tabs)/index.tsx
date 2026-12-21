@@ -9,7 +9,7 @@ import { TodayCourseCard } from '@/today-course-card';
 import { AccountCard, Glass, Icon, ResourceBlock, RowGroup, Screen, Section, Tap, TodayEmptyCard, TodoRow, c, s } from '@/ui';
 
 export default function Today() {
-  const { data, simulation, todayDate, todos: list, timetable } = useLearning();
+  const { data, simulations, todayDate, todos: list, timetable } = useLearning();
   const { width } = useWindowDimensions();
   const [carouselWidth, setCarouselWidth] = useState(width);
   const carousel = useRef<ScrollViewInstance>(null);
@@ -23,7 +23,7 @@ export default function Today() {
   const statuses = useMemo(() => todayAttendanceStatuses(today, data.history, data.rollcalls, todayDate, data.rollcallsAt),
     [today, data.history, data.rollcalls, todayDate, data.rollcallsAt]);
   const title = schoolClock(todayDate).toLocaleDateString('zh-CN', { timeZone: 'UTC', month: 'long', day: 'numeric', weekday: 'long' }).replace(/\s*星期/, ' 星期');
-  const hasAttendance = !!simulation || data.rollcalls.length > 0;
+  const hasAttendance = simulations.length > 0 || data.rollcalls.length > 0;
   const courseId = today[courseIndex]?.id;
   const cardWidth = Math.min(carouselWidth - 84, 300);
   const offset = Math.max(0, courseIndex) * (cardWidth + 12);
@@ -39,7 +39,7 @@ export default function Today() {
     </Tap>;
   }
   const attendanceCards = hasAttendance && <View style={{ marginHorizontal: 24, marginTop: data.account && data.scheduleAt !== null ? 2 : 22, marginBottom: 22, gap: 10 }}>
-    {simulation && attendanceCard({ simulationId: simulation.id }, simulation.method, '模拟签到')}
+    {simulations.map(simulation => attendanceCard({ simulationId: simulation.id }, simulation.method, '模拟签到'))}
     {data.rollcalls.map(item => {
       const course = timetable.courseFor(item.courseId);
       return attendanceCard({ id: item.id }, item.method, item.title ?? course?.title ?? '签到活动', course);

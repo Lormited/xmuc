@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Switch, Text } from 'react-native';
 import { router } from 'expo-router';
 import { useLearning } from '@/learning-context';
-import { Button, DetailScreen, Note, RowGroup, Segments, SettingRow, settingSwitchColors, s } from '@/ui';
+import { DetailScreen, Note, RowGroup, Segments, SettingRow, settingSwitchColors, s } from '@/ui';
 import { lightFeedback, withLightFeedback } from '@/haptics';
 import { styleSheets } from '@/style-options';
 import { sendTestReminder, type TestReminder } from '@/test-reminders';
@@ -17,7 +17,7 @@ const demoOptions = [
 const demoLabels = demoOptions.map(option => option.label);
 
 export default function Lab() {
-  const { data, demo, demoMode, setDemo, simulation, endSimulation, setSettings, schoolRemindersAvailable } = useLearning();
+  const { data, demo, demoMode, setDemo, setSettings, schoolRemindersAvailable } = useLearning();
   const [testing, setTesting] = useState(false);
   async function testReminder(kind: TestReminder) {
     if (testing || !schoolRemindersAvailable) return;
@@ -61,7 +61,6 @@ export default function Lab() {
       <SettingRow haptic icon="time-outline" title="发起课前提醒" last disabled={testing || !schoolRemindersAvailable} onPress={() => void testReminder('class')} />
     </RowGroup>
     <Text accessibilityRole="header" style={s.sectionTitle}>模拟签到</Text>
-    {simulation ? <Button secondary label="结束模拟签到" onPress={() => endSimulation(simulation.id)} /> :
-      <RowGroup><SettingRow haptic icon="flask-outline" title="发起模拟签到" last onPress={() => router.push('/simulation-settings')} /></RowGroup>}
+    <RowGroup><SettingRow haptic icon="flask-outline" title="发起模拟签到" last onPress={() => router.push('/simulation-settings')} /></RowGroup>
   </DetailScreen>;
 }

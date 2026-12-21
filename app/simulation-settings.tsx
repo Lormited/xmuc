@@ -9,13 +9,13 @@ const methods = { number: '四位数字码', qr: '二维码', radar: '雷达' } 
 const outcomes = { success: '签到成功', ended: '签到已结束', failed: '签到失败' } as const;
 
 export default function SimulationSettings() {
-  const { data, simulation, startSimulation } = useLearning();
+  const { data, startSimulation } = useLearning();
   const [code, setCode] = useState('0000');
   const [method, setMethod] = useState<Method>('number');
   const [outcome, setOutcome] = useState<AttendanceResult>('success');
 
-  if (!data.developerMode || simulation) return <SheetScreen title="模拟签到" height="auto">
-    <Note>{simulation ? '请先在调试设置结束当前模拟签到。' : '请先开启开发者模式。'}</Note>
+  if (!data.developerMode) return <SheetScreen title="模拟签到" height="auto">
+    <Note>请先开启开发者模式。</Note>
   </SheetScreen>;
   return <SheetScreen title="模拟签到" height="auto">
     <Text accessibilityRole="header" style={s.small}>签到方式</Text>

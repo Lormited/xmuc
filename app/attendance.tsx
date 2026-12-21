@@ -18,12 +18,12 @@ const maxLocationAgeSeconds = 3;
 let androidFix: LocationRequest | null = null;
 
 export default function Attendance() {
-  const { demo, simulation, endSimulation, data, timetable, submitNumber, submitQr, submitLocation } = useLearning();
+  const { demo, simulations, endSimulation, data, timetable, submitNumber, submitQr, submitLocation } = useLearning();
   const { id, simulationId } = useLocalSearchParams<{ id?: string; simulationId?: string }>();
   const navigation = useNavigation();
   const focused = useIsFocused();
   const simulated = simulationId !== undefined;
-  const local = simulated && simulation?.id === simulationId ? simulation : null;
+  const local = simulations.find(item => item.id === simulationId);
   const rollcall = simulated ? undefined : data.rollcalls.find(item => item.id === id);
   const rollcallId = id ?? '';
   const [code, setCode] = useState('');
@@ -44,7 +44,7 @@ export default function Attendance() {
   const receiptTitle = phase === 'success' ? '签到成功' : phase === 'ended' ? '签到已结束' : null;
   const eligible = simulated ? !!local : !!rollcall && data.authenticated && !data.loggingIn && !data.pendingAttendance[rollcallId] && !data.attendance[rollcallId];
   const method = local?.method ?? rollcall?.method ?? receiptMethod ?? 'number';
-  const showQuery = !demo && !simulated && data.developerMode && data.attendanceCodeQuery;
+  const showQuery = !demo && data.developerMode && data.attendanceCodeQuery;
   const panelHeight = method === 'number' ? phase === 'failed' ? 316 : phase === 'input' && eligible && !showQuery ? 184 : 256 : 408;
   useEffect(() => {
     mounted.current = true;
@@ -54,6 +54,9 @@ export default function Attendance() {
       if (queryTimer.current) clearTimeout(queryTimer.current);
     };
   }, []);
+  useEffect(() => {
+    if (simulated && !local && queryTimer.current) clearTimeout(queryTimer.current);
+  }, [simulated, local]);
   useEffect(() => navigation.addListener('blur', () => {
     const request = locationRequest.current;
     if (!request) return;
@@ -223,11 +226,11 @@ export default function Attendance() {
     if (method === 'number') field.current?.focus();
   }
   async function queryCode() {
-    if (!showQuery || queryLock.current) return;
+    if (!showQuery || !eligible || queryLock.current) return;
     queryLock.current = true;
     setQuerying(true);
     try {
-      const value = await queryAttendanceCodeTest(rollcallId);
+      const value = local ? local.code : await queryAttendanceCodeTest(rollcallId);
       let length = 0;
       const fillNext = () => {
         if (!mounted.current || closing.current) return;

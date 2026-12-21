@@ -132,19 +132,19 @@ function useLearningValue() {
     const next = clampWeek(value);
     if (schedule) setSelectedWeek(next === currentScheduleWeek ? null : { term: schedule.jwTermCode, week: next });
   }
-  const [simulation, setSimulation] = useState<Simulation | null>(null);
+  const [simulations, setSimulations] = useState<Simulation[]>([]);
   const sequence = useRef(0);
   const owner = data.account?.lntId ?? null;
-  const activeSimulation = data.developerMode && simulation?.owner === owner ? simulation : null;
-  if (simulation && !activeSimulation) setSimulation(null);
+  const activeSimulations = !demo && data.developerMode && simulations[0]?.owner === owner ? simulations : [];
+  if (simulations.length && !activeSimulations.length) setSimulations([]);
   function startSimulation(options: SimulationOptions) {
-    if (demo || !data.developerMode || activeSimulation) return false;
+    if (demo || !data.developerMode) return false;
     const next = { ...options, owner, id: 'local-' + ++sequence.current };
-    setSimulation(current => current?.owner === owner ? current : next);
+    setSimulations(current => current[0]?.owner === owner ? [...current, next] : [next]);
     return true;
   }
   function endSimulation(id: string) {
-    setSimulation(current => current?.id === id ? null : current);
+    setSimulations(current => current.filter(item => item.id !== id));
   }
   const [syncFeedback, setSyncFeedback] = useSyncFeedback(data.refreshing, data.message);
   const [historyFeedback, setHistoryFeedback] = useSyncFeedback();
@@ -220,7 +220,7 @@ function useLearningValue() {
   };
   return { data, demoMode, setDemo, ...actions, reducedMotion, timetable, week, selectWeek, currentScheduleWeek, scheduleDay, syncScheduleDay, todayDate: now, todos,
     schoolRemindersAvailable,
-    simulation: activeSimulation, startSimulation, endSimulation };
+    simulations: activeSimulations, startSimulation, endSimulation };
 }
 export function LearningProvider({ children }: { children: ReactNode }) {
   return <Context.Provider value={useLearningValue()}>{children}</Context.Provider>;
