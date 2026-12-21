@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
 import { jsx, jsxs } from 'react/jsx-runtime';
 import { ES2022, transpileSource } from './test-module.mjs';
@@ -11,6 +12,23 @@ import appConfig from '../app.config.ts';
 
 const expo = appConfig();
 assert.deepEqual([...expo.platforms].sort(), ['android', 'ios']);
+
+const originalVariant = process.env.XMUC_VARIANT;
+try {
+  for (const variant of ['dev', 'release']) {
+    process.env.XMUC_VARIANT = variant;
+    const config = appConfig();
+    const icon = config.android.icon ?? config.icon;
+    assert.equal(icon, './assets/icon-placeholder.png', variant);
+    assert.equal(config.android.adaptiveIcon, undefined, variant);
+    const bytes = readFileSync(new URL('../' + icon, import.meta.url));
+    assert.equal(createHash('sha256').update(bytes).digest('hex'),
+      '8ed01e7ca1fd006b731462b89b920f2d81c52f02cb67de71d44119516201637c', variant);
+  }
+} finally {
+  if (originalVariant === undefined) delete process.env.XMUC_VARIANT;
+  else process.env.XMUC_VARIANT = originalVariant;
+}
 
 const accountSource = readFileSync(new URL('../app/accounts.tsx', import.meta.url), 'utf8');
 assert.match(accountSource, /router\.dismissTo\('\/'\)/);

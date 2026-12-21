@@ -1,9 +1,9 @@
 import { Linking, Switch, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useLearning } from '@/learning-context';
-import { DetailScreen, RowGroup, SettingRow, settingSwitchColors, s } from '@/ui';
+import { AppIcon, DetailScreen, RowGroup, SettingRow, settingSwitchColors, s } from '@/ui';
 import { withLightFeedback } from '@/haptics';
-import { VersionUpdateSettings } from '@/version-update-view';
+import { AutomaticUpdateRow, CurrentVersionRow } from '@/version-update-view';
 import { showSystemToast } from '@/system-toast';
 
 export default function About() {
@@ -12,14 +12,15 @@ export default function About() {
     await setSettings({ developerModeUnlocked: true, developerMode: enabled });
   }
   return <DetailScreen title="关于">
-    <View style={{ gap: 6 }}>
+    <View style={{ gap: 6, alignItems: 'center' }}>
+      <AppIcon size={88} />
       <Text style={[s.title, { textAlign: 'center' }]}>厦课</Text>
       <Text style={[s.body, { textAlign: 'center' }]}>把厦门大学分散的功能，装进一个好看的 App 里。</Text>
     </View>
     <RowGroup>
-      {!demo && <SettingRow haptic icon="logo-github" title="GitHub 仓库" onPress={() => { void Linking.openURL('https://github.com/Lormited/xmu-commute').catch(() => showSystemToast('无法打开仓库')); }} />}
-      {!demo && <VersionUpdateSettings automatic={data.ready ? data.autoCheckUpdates : undefined} onAutomaticChange={enabled => { void setSettings({ autoCheckUpdates: enabled }); }}
-        onUnlock={() => { void enableDeveloperMode(true); }} />}
+      {!demo && <CurrentVersionRow onUnlock={() => { void enableDeveloperMode(true); }} />}
+      {!demo && <SettingRow haptic icon="logo-github" title="GitHub 仓库" description="github.com/Lormited/xmuc" onPress={() => { void Linking.openURL('https://github.com/Lormited/xmuc').catch(() => showSystemToast('无法打开仓库')); }} />}
+      {!demo && <AutomaticUpdateRow automatic={data.ready ? data.autoCheckUpdates : undefined} onAutomaticChange={enabled => { void setSettings({ autoCheckUpdates: enabled }); }} />}
       {!demo && <SettingRow haptic icon="document-text-outline" title="查看日志" last={!data.developerModeUnlocked} onPress={() => router.push('/runtime-logs')} />}
       {!demo && data.developerModeUnlocked && <SettingRow icon="code-slash-outline" title="开发者模式" last={!data.developerMode} trailing={<Switch accessibilityLabel="开发者模式" value={data.developerMode}
         onValueChange={withLightFeedback((enabled: boolean) => { void enableDeveloperMode(enabled); })} {...settingSwitchColors} />} />}

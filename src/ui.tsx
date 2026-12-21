@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions, type AccessibilityRole, type AccessibilityState, type StyleProp, type TextProps, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Image, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions, type AccessibilityRole, type AccessibilityState, type StyleProp, type TextProps, type ViewStyle } from 'react-native';
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming, type SharedValue } from 'react-native-reanimated';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { BlurView } from 'expo-blur';
@@ -21,7 +21,9 @@ export type IconName = keyof typeof Ionicons.glyphMap;
 export function Icon({ name, size = 21, color = c.icon }: { name: IconName; size?: number; color?: string }) {
   return <Ionicons name={name} size={size} color={color} />;
 }
-const accountCardIcon = { name: 'sparkles-outline', size: 32, color: '#9d86ae' } as const;
+export function AppIcon({ size = 32 }: { size?: number }) {
+  return <Image accessible={false} source={require('../assets/icon-placeholder.png')} resizeMode="contain" style={{ width: size, height: size, borderRadius: size / 5 }} />;
+}
 export function Tap({ children, onPress, onLongPress, label, style, disabled = false, testID, hitSlop = 4, role = 'button', accessibilityHint, accessibilityState, haptic = false }: {
   children?: ReactNode; onPress: () => void; onLongPress?: () => void; label?: string; style?: StyleProp<ViewStyle>; disabled?: boolean; testID?: string; hitSlop?: number; role?: AccessibilityRole; accessibilityHint?: string; accessibilityState?: AccessibilityState; haptic?: boolean;
 }) {
@@ -87,7 +89,7 @@ export function Screen({ children, tab = false, resource, title, back = false, h
   const rotation = useSharedValue(0);
   return <View style={{ flex: 1, backgroundColor: '#fff' }}><Background />
     <View style={[s.between, { marginHorizontal: back ? 18 : 24, marginTop: Math.max(insets.top, 12), marginBottom: headerGap, minHeight: 48, gap: 8 }]}>
-      <View style={[s.inline, { flex: 1, gap: 8 }]}>{back && <Tap label="返回" onPress={goBack} style={s.iconButton}><Icon name="chevron-back" size={22} /></Tap>}<Text accessibilityRole="header" {...titleProps} style={[s.headerTitle, { flexShrink: 1 }]}>{title}</Text></View>
+      <View style={[s.inline, { flex: 1, gap: 8 }]}>{back && <Tap label="返回" onPress={goBack} style={[s.iconButton, { backgroundColor: 'transparent' }]}><Icon name="chevron-back" size={22} /></Tap>}<Text accessibilityRole="header" {...titleProps} style={[s.headerTitle, { flexShrink: 1 }]}>{title}</Text></View>
       {headerAction}
       {enabled && !loginRequired && <Tap label={history ? (refreshing ? '正在刷新历史签到' : '刷新历史签到') : refreshing ? '正在同步所有学习数据' : syncResult === 'success' ? '同步成功，再次同步' : syncResult === 'error' ? '同步失败，重新同步' : '同步所有学习数据'} accessibilityState={{ busy: refreshing }} disabled={signingIn} onPress={refresh} style={[s.iconButton, { backgroundColor: 'transparent' }]}>
         <RefreshIcon refreshing={refreshing} syncResult={syncResult} reducedMotion={reducedMotion} rotation={rotation} />
@@ -138,8 +140,8 @@ export function AccountCard() {
   const badge = <Badge>学校账号</Badge>;
   return <Glass style={s.accountCard}>
     <View style={[s.between, { gap: 12 }]}>
-      {original ? <View style={{ flex: 1, minWidth: 0 }}>{studentNumber}</View> : <Icon {...accountCardIcon} />}
-      {original ? <Icon {...accountCardIcon} size={28} /> : account && badge}
+      {original ? <View style={{ flex: 1, minWidth: 0 }}>{studentNumber}</View> : <AppIcon />}
+      {original ? <AppIcon size={28} /> : account && badge}
     </View>
     {original ? account && <View style={s.between}>{name}{badge}</View> : <View style={{ gap: 6 }}>{studentNumber}{account && name}</View>}
     {!account && <Button label="学校统一登录" busy={loggingIn} onPress={() => router.push('/login')} />}
@@ -147,7 +149,7 @@ export function AccountCard() {
 }
 export function TodayEmptyCard({ title }: { title: string }) {
   return <Glass style={{ ...s.accountCard, marginBottom: 20 }}>
-    <Icon {...accountCardIcon} />
+    <AppIcon />
     <Text accessibilityRole="header" style={s.accountCardTitle}>{title}</Text>
   </Glass>;
 }
@@ -192,11 +194,11 @@ export function TodoRow({ todo, last = false, flushTop = false, preview }: ({ pr
   return preview ? <View accessible accessibilityLabel={label} style={style}>{content}</View>
     : <Tap haptic label={label} onPress={() => router.push({ pathname: '/todo', params: { id: todo.id, ...(data.account ? { accountId: String(data.account.lntId) } : {}) } })} style={style}>{content}</Tap>;
 }
-export function SettingRow({ icon, title, value, onPress, danger = false, trailing, last = false, haptic = false, disabled = false }: { icon: IconName; title: string; value?: string; onPress?: () => void; danger?: boolean; trailing?: ReactNode; last?: boolean; haptic?: boolean; disabled?: boolean }) {
+export function SettingRow({ icon, title, description, value, onPress, danger = false, trailing, last = false, haptic = false, disabled = false }: { icon: IconName; title: string; description?: string; value?: string; onPress?: () => void; danger?: boolean; trailing?: ReactNode; last?: boolean; haptic?: boolean; disabled?: boolean }) {
   const { data: { listStyle: variant } } = useLearning();
   const style = [s.settingRow, variant === 'soft' && s.softRow];
-  const content = <><Icon name={icon} color={danger ? c.red : c.icon} /><Text style={s.settingLabel}>{title}</Text>{value && <Text style={s.settingValue} numberOfLines={1}>{value}</Text>}{trailing ?? (onPress && <Icon name="chevron-forward" size={15} color="#b9b2c1" />)}{variant === 'group' && !last && <View style={s.insetRule} />}</>;
-  return onPress ? <Tap haptic={haptic} disabled={disabled} label={title} onPress={onPress} style={style}>{content}</Tap> : <View style={style}>{content}</View>;
+  const content = <><Icon name={icon} color={danger ? c.red : c.icon} />{description ? <View style={{ flex: 1 }}><Text style={[s.settingLabel, { flex: 0 }]}>{title}</Text><Text style={s.small}>{description}</Text></View> : <Text style={s.settingLabel}>{title}</Text>}{value && <Text style={s.settingValue} numberOfLines={1}>{value}</Text>}{trailing ?? (onPress && <Icon name="chevron-forward" size={15} color="#b9b2c1" />)}{variant === 'group' && !last && <View style={s.insetRule} />}</>;
+  return onPress ? <Tap haptic={haptic} disabled={disabled} label={description ? title + '，' + description : title} onPress={onPress} style={style}>{content}</Tap> : <View style={style}>{content}</View>;
 }
 export function Choice({ title, description, selected, onPress, multiple = false }: { title: string; description?: string; selected: boolean; onPress: () => void; multiple?: boolean }) {
   return <Tap onPress={onPress} role={multiple ? 'checkbox' : 'radio'} label={title} accessibilityState={{ checked: selected }} style={[s.choice, selected && { backgroundColor: '#ece3f1', borderColor: '#d6c8df' }]}><View style={{ flex: 1, gap: 5 }}><Text style={s.todoTitle}>{title}</Text>{description && <Text style={s.small}>{description}</Text>}</View><Icon name={selected ? 'checkmark-circle' : 'ellipse-outline'} size={22} color={selected ? c.accent : '#b6a8bf'} /></Tap>;
