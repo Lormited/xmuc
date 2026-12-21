@@ -68,15 +68,18 @@ export function VersionUpdateProvider({ automatic, children }: { automatic: bool
   return <UpdateContext.Provider value={{ press, formal, simulateRelease, content, show: setContent }}>{children}</UpdateContext.Provider>;
 }
 
-export function VersionUpdateSettings({ automatic, onAutomaticChange, onUnlock }: {
-  automatic?: boolean; onAutomaticChange?: (enabled: boolean) => void; onUnlock: () => void;
-}) {
+export function CurrentVersionRow({ onUnlock }: { onUnlock: () => void }) {
   const update = useContext(UpdateContext);
   if (!update || Platform.OS !== 'android') return null;
-  return <>
-    {update.formal && automatic !== undefined && onAutomaticChange && <SettingRow icon="sync-outline" title="自动检查更新" trailing={<Switch accessibilityLabel="自动检查更新" value={automatic} onValueChange={withLightFeedback(onAutomaticChange)} {...settingSwitchColors} />} />}
-    <SettingRow haptic icon="information-circle-outline" title="当前版本" value={Constants.expoConfig?.version} onPress={() => update.press(onUnlock)} />
-  </>;
+  return <SettingRow haptic icon="information-circle-outline" title="当前版本" value={Constants.expoConfig?.version} onPress={() => update.press(onUnlock)} />;
+}
+
+export function AutomaticUpdateRow({ automatic, onAutomaticChange }: {
+  automatic?: boolean; onAutomaticChange: (enabled: boolean) => void;
+}) {
+  const update = useContext(UpdateContext);
+  if (!update?.formal || Platform.OS !== 'android' || automatic === undefined) return null;
+  return <SettingRow icon="sync-outline" title="自动检查更新" trailing={<Switch accessibilityLabel="自动检查更新" value={automatic} onValueChange={withLightFeedback(onAutomaticChange)} {...settingSwitchColors} />} />;
 }
 
 export function VersionUpdateDebugRow() {
