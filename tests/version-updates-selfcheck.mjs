@@ -238,7 +238,7 @@ function updateView(check = installed => checkLatestRelease(installed, response(
     'expo': { requireOptionalNativeModule: () => native },
     'expo-router': { useRootNavigationState: () => ({ key: 'root' }), router: { navigate: path => navigations.push(path) } },
     './version-updates': { releaseAssetUrl, createVersionPresses, createVersionUpdateChecks, checkLatestRelease: installed => { checks++; return check(installed); } },
-    './ui': { SettingRow: 'SettingRow', DetailScreen: 'DetailScreen', RowGroup: 'RowGroup', SheetScreen: 'SheetScreen', Button: 'Button', Note: 'Note', c: {}, s: {} },
+    './ui': { AppIcon: 'AppIcon', SettingRow: 'SettingRow', DetailScreen: 'DetailScreen', RowGroup: 'RowGroup', SheetScreen: 'SheetScreen', Button: 'Button', Note: 'Note', c: {}, s: {} },
     './haptics': { withLightFeedback: action => value => { feedback++; action(value); } },
   };
   const exports = {};

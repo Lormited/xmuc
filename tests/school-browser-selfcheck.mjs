@@ -2094,7 +2094,7 @@ function pages(f, { development = true, reminders = null } = {}) {
   const native = { ToastAndroid: { SHORT: 0, show: message => toasts.push(message) },
     Clipboard: { setString: value => copied.push(value) },
     Keyboard: { dismiss: () => { if (f.dismissKeyboard) setImmediate(f.dismissKeyboard); } },
-    Linking: { openSettings: async () => f.openApplicationSettings?.(), openURL: async url => { openedUrls.push(url); } },
+    Linking: { openSettings: async () => f.openApplicationSettings?.(), openURL: async url => { openedUrls.push(url); await f.openURL?.(url); } },
     AppState: { currentState: 'active', addEventListener(_event, listener) {
     todoClock.listeners.add(listener);
     return { remove() { todoClock.listeners.delete(listener); } };
@@ -2147,6 +2147,7 @@ function pages(f, { development = true, reminders = null } = {}) {
     navigations.push([name, value]);
     if (name === 'navigate' && value?.pathname === '/learning') learningParams = value.params;
   }]));
+  router.canGoBack = () => f.canGoBack ?? true;
   const haptics = loadPage('../src/haptics.ts', { 'react-native': native, 'expo-haptics': {
     AndroidHaptics: { Virtual_Key: 'virtual-key', Segment_Tick: 'segment-tick', Clock_Tick: 'clock-tick' },
     performAndroidHapticsAsync: async type => {
@@ -2163,7 +2164,7 @@ function pages(f, { development = true, reminders = null } = {}) {
       withRepeat: value => value, Easing: { linear: value => value } },
     '@expo/vector-icons/Ionicons': {}, 'expo-blur': { BlurView: 'BlurView' }, 'expo-linear-gradient': {},
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }, './press-guard': pressGuard,
-    './page-scroll': pageScroll, './status-motion': {}, './haptics': haptics,
+    './page-scroll': pageScroll, './status-motion': {}, './haptics': haptics, '../assets/icon-placeholder.png': 55,
   });
   const todayCard = loadPage('../src/today-course-card.tsx', { 'react-native': native, './learning-context': learningContext, './learning-model': model, './ui': ui });
   const pageMocks = { react, 'react-native': native, 'expo-router': { router, useFocusEffect: callback => focusEffects.push(callback) }, '@/learning-context': learningContext,
@@ -2192,7 +2193,13 @@ function pages(f, { development = true, reminders = null } = {}) {
   const labPage = loadPage('../app/lab.tsx', { ...pageMocks, '@/haptics': haptics, '@/style-options': styleOptions,
     '@/test-reminders': { sendTestReminder: f.sendTestReminder ?? (async () => true) }, '@/version-update-view': { VersionUpdateDebugRow: 'VersionUpdateDebugRow' } });
   const simulationPage = loadPage('../app/simulation-settings.tsx', pageMocks);
-  const aboutPage = loadPage('../app/about.tsx', { ...pageMocks, '@/haptics': haptics, '@/version-update-view': { VersionUpdateSettings: () => null } });
+  const versionRows = loadPage('../src/version-update-view.tsx', {
+    react: { ...react, useContext: () => ({ formal: true, press: unlock => unlock() }) },
+    'react-native': native, 'expo-constants': { __esModule: true, default: { expoConfig: { version: '0.2.0' } } },
+    'expo': { requireOptionalNativeModule: () => null }, 'expo-router': { router },
+    './haptics': haptics, './version-updates': {}, './ui': ui, './system-toast': systemToast,
+  });
+  const aboutPage = loadPage('../app/about.tsx', { ...pageMocks, '@/haptics': haptics, '@/version-update-view': versionRows });
   const historyPage = loadPage('../app/history.tsx', { ...pageMocks, react: { ...react, useMemo: memo },
     '@/learning': learningViews, '@/swipe-pages': { SwipePages: 'SwipePages' } });
   let accountsFocused = true, accountsMode;
@@ -2254,7 +2261,7 @@ function pages(f, { development = true, reminders = null } = {}) {
     navigations, toasts, copied, openedUrls, find, expand, todoClock, derivations,
     resourceBlock: (tree, resource) => find(tree, (props, node) => node.type === ui.ResourceBlock && props.resource === resource),
     renderCards: node => expand(node.type === ui.Screen ? React.createElement(React.Fragment, null, node.props.children) : node,
-      [ui.ResourceBlock, ui.AccountCard, ui.StateCard, ui.Glass, ui.Button]),
+      [ui.ResourceBlock, ui.AccountCard, ui.StateCard, ui.Glass, ui.Button, ui.AppIcon]),
     get pulses() { return pulses; },
     get sliderTicks() { return sliderTicks; },
     get stateUpdates() { return stateUpdates; },
@@ -3932,13 +3939,69 @@ test('后台提醒无法恢复畅课时保留账号、已有数据和教务访�
   assert.equal(f.learning.getSnapshot().message, null);
 });
 
+test('About shows the app icon, ordered settings and an operable repository link', async () => {
+  const f = fixture(); await f.learning.restore();
+  const app = pages(f); app.render();
+  const rowTitles = () => {
+    const rows = React.Children.toArray(React.Children.toArray(app.expand(app.about()).props.children)[1].props.children);
+    return rows.map(row => row.props.title);
+  };
+  assert.deepEqual(rowTitles(), ['当前版本', 'GitHub 仓库', '自动检查更新', '查看日志']);
+  const logoBlock = React.Children.toArray(app.about().props.children)[0];
+  assert.equal(logoBlock.props.style.alignItems, 'center');
+  const logo = app.find(app.renderCards(logoBlock), (props, node) => node.type === 'Image' && props.source === 55);
+  assert.equal(logo?.props.style.width, 88);
+  assert.equal(logo?.props.style.height, 88);
+  assert.ok(logo.props.style.borderRadius > 0);
+  assert.equal(logo.props.resizeMode, 'contain');
+  const [, title, description] = React.Children.toArray(logoBlock.props.children);
+  assert.equal(title.props.children, '厦课');
+  assert.equal(description.props.children, '把厦门大学分散的功能，装进一个好看的 App 里。');
+  const link = app.find(app.about(), props => props?.title === 'GitHub 仓库');
+  const tap = link.type(link.props);
+  assert.ok(app.find(tap, props => props?.children === 'github.com/Lormited/xmuc'));
+  tap.props.onPress(); await tick();
+  assert.deepEqual(app.openedUrls, ['https://github.com/Lormited/xmuc']);
+  f.openURL = async () => { throw Error('No browser'); };
+  tap.props.onPress(); await tick();
+  assert.equal(app.toasts.at(-1), '无法打开仓库');
+  await f.learning.setSettings({ developerModeUnlocked: true, developerMode: true }); app.render();
+  assert.deepEqual(rowTitles().slice(0, 5), ['当前版本', 'GitHub 仓库', '自动检查更新', '查看日志', '开发者模式']);
+  assert.equal(rowTitles().at(-1), '调试设置');
+});
+
+test('secondary page back keeps its hit area and navigation, and sheet close keeps the round background', async () => {
+  const f = fixture(); await f.learning.restore();
+  await f.learning.setSettings({ developerModeUnlocked: true, developerMode: true });
+  const app = pages(f); app.render();
+  const header = app.pageTree(app.pageTree(app.about()));
+  const back = app.find(header, props => props?.label === '返回');
+  const style = Object.assign({}, ...[back.props.style].flat());
+  assert.equal(style.width, 44);
+  assert.equal(style.height, 44);
+  assert.equal(style.backgroundColor, 'transparent');
+  assert.equal(back.props.children.props.name, 'chevron-back');
+  assert.equal(back.props.children.props.size, 22);
+  assert.equal(back.type(back.props).props.accessibilityLabel, '返回');
+  assert.equal(back.type(back.props).props.hitSlop, 4);
+  back.props.onPress();
+  assert.deepEqual(app.navigations.at(-1), ['back', undefined]);
+  f.canGoBack = false;
+  back.props.onPress();
+  assert.deepEqual(app.navigations.at(-1), ['replace', '/']);
+  const sheet = app.pageTree(app.simulationSheet());
+  const close = app.find(sheet, props => props?.label === '关闭模拟签到');
+  assert.equal(close.props.style.backgroundColor, 'rgba(255,255,255,0.36)');
+  assert.equal(close.props.children.props.name, 'close');
+});
+
 test('developer mode is unlocked from About and persists globally after closing and reopening', async () => {
   const f = fixture(); await f.learning.restore();
   const app = pages(f); app.render();
   const row = title => app.find(app.about(), props => props?.title === title);
   assert.equal(row('开发者模式'), undefined);
   assert.equal(row('调试设置'), undefined);
-  const version = app.find(app.about(), props => typeof props?.onAutomaticChange === 'function');
+  const version = app.find(app.about(), props => typeof props?.onUnlock === 'function');
   version.props.onUnlock(); await tick(); app.render();
   assert.equal(row('开发者模式').props.trailing.props.value, true);
   assert.ok(row('调试设置'));
@@ -4040,10 +4103,6 @@ test('release debug settings expose appearance, reminder tests and local attenda
   assert.equal(app.find(app.about(), props => props?.title === '开发者模式').props.icon, 'code-slash-outline');
   assert.equal(app.find(lab, props => props?.title === '签到码服务测试'), undefined);
   assert.equal(app.find(lab, props => props?.title === '运行日志'), undefined);
-  const aboutRows = React.Children.toArray(React.Children.toArray(app.about().props.children)[1].props.children);
-  assert.equal(aboutRows[0].props.title, 'GitHub 仓库');
-  assert.equal(typeof aboutRows[1].props.onAutomaticChange, 'function');
-  assert.equal(aboutRows[2].props.title, '查看日志');
   const gear = app.profile().props.headerAction;
   assert.equal(gear.props.children.props.name, 'settings-outline');
   assert.equal(gear.props.children.props.size, 23);
@@ -4094,7 +4153,25 @@ test('today shows the course carousel, account-style empty card, or unfetched pr
     if (scenario === 'one lesson') {
       const carousel = app.find(courseArea, props => props?.horizontal);
       const card = app.find(carousel, props => props?.session);
-      const style = Object.assign({}, ...[card.type(card.props).props.style].flat());
+      const rendered = card.type(card.props);
+      const style = Object.assign({}, ...[rendered.props.style].flat());
+      assert.equal(style.padding, 22, scenario);
+      assert.equal(style.gap, 20, scenario);
+      const header = React.Children.toArray(rendered.props.children)[0];
+      const slot = React.Children.toArray(header.props.children)[0];
+      const slotStyle = Object.assign({}, ...[slot.props.style].flat());
+      assert.equal(slotStyle.width, 40);
+      assert.equal(slotStyle.height, 40);
+      assert.equal(slotStyle.backgroundColor ?? 'transparent', 'transparent');
+      assert.equal(slotStyle.alignItems, 'center');
+      assert.equal(slotStyle.justifyContent, 'center');
+      const logo = app.find(app.renderCards(slot), (props, node) => node.type === 'Image' && props.source === 55);
+      assert.equal(logo?.props.style.width, 32);
+      assert.equal(logo?.props.style.height, 32);
+      assert.equal(logo?.props.resizeMode, 'contain');
+      assert.equal(React.Children.toArray(header.props.children)[1].props.style[1].textAlign, 'right');
+      assert.equal(carousel.props.snapToInterval, 312);
+      assert.equal(carousel.props.contentContainerStyle.gap, 12);
       assert.equal(style.width, 300, scenario);
       assert.equal(style.minHeight, 218, scenario);
       assert.equal(carousel.props.contentContainerStyle.paddingHorizontal, 50);
@@ -4119,9 +4196,10 @@ test('today shows the course carousel, account-style empty card, or unfetched pr
       assert.equal(surface.justifyContent, 'space-between', scenario);
       assert.equal(surface.backgroundColor, 'rgba(255,255,255,0.52)', scenario);
       assert.equal(surface.borderRadius, 28, scenario);
-      const icon = app.find(rendered, props => props?.name === 'sparkles-outline');
-      assert.equal(icon?.props.size, 32, scenario);
-      assert.equal(icon?.props.color, '#9d86ae', scenario);
+      const icon = app.find(app.renderCards(rendered), (props, node) => node.type === 'Image' && props.source === 55);
+      assert.equal(icon?.props.style.width, 32, scenario);
+      assert.equal(icon?.props.style.height, 32, scenario);
+      assert.equal(icon?.props.resizeMode, 'contain', scenario);
       assert.equal(heading.props.style.fontSize, 24, scenario);
       assert.equal(heading.props.style.lineHeight, 32, scenario);
       assert.equal(heading.props.style.fontWeight, '600', scenario);
@@ -4847,8 +4925,16 @@ test('six signed-out pages show the profile account card and open school login',
       assert.equal(heading?.props.style.fontSize, expectedFontSize, label);
       assert.equal(surface?.props.style[1].marginHorizontal, 24, label);
       assert.equal(surface?.props.style[1].padding, 24, label);
-      const icon = app.find(surface, props => props?.name === 'sparkles-outline');
-      assert.equal(icon?.props.size, expectedIconSize, label);
+      assert.equal(surface.props.style[1].minHeight, 170, label);
+      assert.equal(surface.props.style[1].gap, 28, label);
+      const header = React.Children.toArray(surface.props.children)[0];
+      const children = React.Children.toArray(header.props.children);
+      const icon = children[accountCardStyle === 'original' ? 1 : 0];
+      assert.equal(icon?.type, 'Image', label);
+      assert.equal(icon.props.source, 55, label);
+      assert.equal(icon.props.style.width, expectedIconSize, label);
+      assert.equal(icon.props.style.height, expectedIconSize, label);
+      assert.equal(icon.props.resizeMode, 'contain', label);
       const login = app.find(surface, props => props?.label === '学校统一登录');
       assert.equal(login?.props.disabled, false, label);
       login.props.onPress();
@@ -4856,6 +4942,38 @@ test('six signed-out pages show the profile account card and open school login',
     }
   }
   assert.deepEqual(f.calls, []);
+});
+
+test('signed-in profile preserves account information and placement in both card layouts', async () => {
+  const f = await boundFixture();
+  await f.learning.restore();
+  const app = pages(f);
+  for (const accountCardStyle of ['original', 'stacked']) {
+    await f.learning.setSettings({ accountCardStyle });
+    app.render();
+    const tree = app.renderCards(app.profile());
+    const heading = app.find(tree, props => props?.accessibilityLabel === '学号，' + recoveryAccount.studentNumber);
+    const surface = app.find(tree, (props, node) => props?.style?.[0]?.borderRadius === 28 &&
+      !!app.find(node, p => p?.accessibilityLabel === '学号，' + recoveryAccount.studentNumber));
+    assert.ok(surface);
+    assert.equal(heading.props.style.fontSize, accountCardStyle === 'original' ? 22 : 24);
+    assert.equal(surface.props.style[1].marginHorizontal, 24);
+    assert.equal(surface.props.style[1].padding, 24);
+    assert.equal(surface.props.style[1].gap, 28);
+    assert.equal(surface.props.style[1].minHeight, 170);
+    const [header, information] = React.Children.toArray(surface.props.children);
+    const items = React.Children.toArray(header.props.children);
+    const original = accountCardStyle === 'original';
+    const logo = items[original ? 1 : 0];
+    assert.equal(logo?.type, 'Image');
+    assert.equal(logo.props.source, 55);
+    assert.equal(logo.props.style.width, original ? 28 : 32);
+    assert.equal(logo.props.style.height, original ? 28 : 32);
+    assert.ok(app.find(original ? items[0] : information, p => p?.accessibilityLabel === heading.props.accessibilityLabel));
+    assert.ok(app.find(information, p => p?.children === recoveryAccount.name));
+    assert.ok(app.find(original ? information : items[1], p => p?.children === '学校账号'));
+    assert.equal(app.find(surface, p => p?.label === '学校统一登录'), undefined);
+  }
 });
 
 test('T39 logged-out demo opens Today, uses saved appearance and closes without persisting a user', async () => {
