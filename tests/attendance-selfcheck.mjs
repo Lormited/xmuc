@@ -52,7 +52,7 @@ runInNewContext(readFileSync(new URL('react-navigation/native-stack/views/Native
 function screen(learning, params, { location = {}, platform = 'android', parent, queryReply = async () => '0000' } = {}) {
   const stackState = parent?.stackState ?? { routes: [{ key: 'tabs-1', name: '(tabs)' }], index: 0 };
   let route, nativeScene;
-  const queries = [], toasts = [];
+  const queries = [], uploads = [], toasts = [];
   let settingsRequests = 0;
   const systemToast = { showSystemToast: message => toasts.push(message) };
   const screenHooks = [], providerHooks = [];
@@ -133,7 +133,7 @@ function screen(learning, params, { location = {}, platform = 'android', parent,
       if (name === '@/attendance-code') return {
         attendanceCodeQueryErrorText: error => error?.httpStatus === 404 ? '没有找到对应的测试记录' : '签到码服务异常，请稍后重试',
         queryAttendanceCodeTest: async queryId => { queries.push(queryId); return queryReply(queryId); },
-        uploadAttendanceCodeTest: async () => {},
+        uploadAttendanceCodeTest: async record => { uploads.push({ ...record }); },
       };
       if (name === '@/ui') return { Button: 'Button', Icon: 'Icon', Note: 'Note', SchoolLoginNotice: 'SchoolLoginNotice', Tap: 'Tap', c: {}, s: {}, goBack };
       if (name === '@/status-motion') return { AttendanceMark: 'AttendanceMark' };
@@ -250,7 +250,7 @@ function screen(learning, params, { location = {}, platform = 'android', parent,
     get backRequests() { return backRequests; },
     get pulses() { return pulses; },
     get timerCount() { return timers.size; },
-    queries,
+    queries, uploads,
     enter(value) { find(node => node.type === 'TextInput').props.onChangeText(value); render(); },
     close() { find(node => node.props?.label === '关闭签到').props.onPress(); },
     reopen() { focused = true; pushAttendance(params); render(); },
@@ -342,8 +342,8 @@ test('debug QR and location simulate permission, receipt and ending on the curre
   }
 });
 
-test('the number sheet hides the test query until both developer settings are enabled', async () => {
-  const { app } = await realScreen();
+test('the number sheet only gates queries with developer preferences and still uploads successful manual codes', async () => {
+  const { app, answers } = await realScreen();
   const button = () => app.find(node => node.props?.label === '查询签到码');
   const hint = () => app.find(node => typeof node.props?.children === 'string' && node.props.children.includes('输入四位签到码后自动提交'));
   assert.equal(button(), undefined);
@@ -355,7 +355,14 @@ test('the number sheet hides the test query until both developer settings are en
   assert.equal(hint(), undefined);
   await app.context.setSettings({ developerMode: false }); app.rerender();
   assert.equal(button(), undefined);
-  assert.ok(app.find(node => node.type === 'TextInput'));
+  await app.context.setSettings({ developerMode: true }); app.rerender();
+  assert.ok(button());
+  await app.context.setSettings({ attendanceCodeQuery: false }); app.rerender();
+  assert.equal(button(), undefined);
+  app.enter('0206'); await app.flush();
+  assert.deepEqual(answers, [{ id: '81', code: '0206' }]);
+  assert.deepEqual(app.queries, []);
+  assert.deepEqual(app.uploads, [{ id: '81', code: '0206', courseName: '学校返回的活动名称', attendanceStartAt: '2026-12-09T08:30:00+08:00' }]);
 });
 
 test('a missing worker record shows a query error without filling or submitting', async () => {
@@ -615,6 +622,7 @@ test('the real number screen queries 0000, fills sequentially, and submits throu
   assert.deepEqual(JSON.parse(JSON.stringify(answers)), [{ id: '81', code: '0000' }]);
   await app.flush();
   assert.ok(app.find(node => node.type === 'Text' && node.props.children === '学校确认签到成功'));
+  assert.deepEqual(app.uploads, [{ id: '81', code: '0000', courseName: '学校返回的活动名称', attendanceStartAt: '2026-12-09T08:30:00+08:00' }]);
 });
 
 test('the retired APK demo parameter cannot open a synthetic activity in school mode', async () => {
@@ -1203,11 +1211,12 @@ test('T39 demo blocks direct access to private and writable routes and preserves
   await app.context.setSettings({ developerModeUnlocked: true, developerMode: true });
   app.rerender();
   switchDemo(app, '示例数据');
-  for (const route of ['settings', 'accounts', 'login', 'runtime-logs', 'homework-limit', 'simulation-settings', 'exam-reminder-settings', 'version-update', ...Object.keys(styleOptions.styleSheets)]) {
+  for (const route of ['settings', 'accounts', 'login', 'runtime-logs', 'homework-limit', 'simulation-settings', 'exam-reminder-settings', 'version-update', 'appearance', ...Object.keys(styleOptions.styleSheets)]) {
     assert.ok(app.blocked(route), route);
   }
   for (const route of ['attendance', 'about', 'lab', 'history', 'exams', 'todo']) assert.ok(!app.blocked(route), route);
   switchDemo(app, '关闭');
   assert.ok(!app.blocked('settings'));
   assert.ok(!app.blocked('login'));
+  assert.ok(!app.blocked('appearance'));
 });

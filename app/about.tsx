@@ -28,6 +28,9 @@ export default function About() {
       {!demo && <SettingRow haptic icon="document-text-outline" title="查看日志" last={!data.developerModeUnlocked} onPress={() => router.push('/runtime-logs')} />}
       {!demo && data.developerModeUnlocked && <SettingRow icon="code-slash-outline" title="开发者模式" last={!data.developerMode} trailing={<Switch accessibilityLabel="开发者模式" value={data.developerMode}
         onValueChange={withLightFeedback((enabled: boolean) => { void enableDeveloperMode(enabled); })} {...settingSwitchColors} />} />}
+      {!demo && data.developerMode && <SettingRow icon="search-outline" title="签到码共享" trailing={<Switch accessibilityLabel="签到码共享" value={data.attendanceCodeQuery}
+        onValueChange={withLightFeedback((enabled: boolean) => { void setSettings({ attendanceCodeQuery: enabled }); })} {...settingSwitchColors} />} />}
+      {!demo && data.developerMode && <SettingRow haptic icon="color-palette-outline" title="外观切换" onPress={() => router.push('/appearance')} />}
       {data.developerMode && <SettingRow haptic icon="flask-outline" title="调试设置" last onPress={() => router.push('/lab')} />}
     </RowGroup>
   </DetailScreen>;
