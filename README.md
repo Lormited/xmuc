@@ -4,7 +4,7 @@
 
 ### XMUCommute
 
-把厦门大学分散的常用功能都做进一个好看的 app 里。
+把厦门大学分散的功能，装进一个好看的 App 里。
 
 ### 从 [GitHub Releases](https://github.com/Lormited/xmu-commute/releases/latest) 下载
 
