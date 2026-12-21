@@ -230,7 +230,10 @@ function updateView(check = installed => checkLatestRelease(installed, response(
     context = exports.VersionUpdateProvider({ automatic, children: null }).props.value;
   }
   function settings() {
-    return exports.VersionUpdateSettings({ automatic: true, onAutomaticChange: enabled => automaticChanges.push(enabled), onUnlock: () => unlocks++ });
+    return [
+      exports.CurrentVersionRow({ onUnlock: () => unlocks++ }),
+      exports.AutomaticUpdateRow({ automatic: true, onAutomaticChange: enabled => automaticChanges.push(enabled) }),
+    ];
   }
   function sheet() {
     provider();
@@ -257,7 +260,7 @@ function updateView(check = installed => checkLatestRelease(installed, response(
     get installs() { return installs; },
     get task() { return task; },
     unmountSheet() { for (const hook of sheetHooks) hook.cleanup?.(); sheetHooks.length = 0; },
-    press() { settings().props.children[1].props.onPress(); },
+    press() { settings()[0].props.onPress(); },
   };
 }
 mock.timers.enable({ apis: ['setTimeout'] });
@@ -281,13 +284,13 @@ try {
   assert.equal(app.reads, 1, 'the startup download scan does not repeat when the setting changes');
   assert.equal(app.checks, 0, 'changing the setting does not start an online check');
   const settings = app.settings();
-  settings.props.children[0].props.trailing.props.onValueChange(false);
+  settings[1].props.trailing.props.onValueChange(false);
   assert.deepEqual(app.automaticChanges, [false]);
   assert.equal(app.feedback, 1);
-  assert.equal(settings.props.children[1].props.title, '当前版本');
-  assert.equal(settings.props.children[1].props.icon, 'information-circle-outline');
-  assert.equal(settings.props.children[1].props.haptic, true);
-  assert.equal(settings.props.children[1].props.value, '0.9.99');
+  assert.equal(settings[0].props.title, '当前版本');
+  assert.equal(settings[0].props.icon, 'information-circle-outline');
+  assert.equal(settings[0].props.haptic, true);
+  assert.equal(settings[0].props.value, '0.9.99');
   app.press();
   assert.deepEqual(app.navigations, []);
   await tick(500);

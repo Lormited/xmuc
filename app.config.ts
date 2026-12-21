@@ -3,6 +3,7 @@ import { versionCode } from './src/version-updates.ts';
 
 const baseConfig = {
   slug: 'xmuc',
+  icon: './assets/icon-placeholder.png',
   scheme: 'xmuc',
   orientation: 'portrait',
   userInterfaceStyle: 'light',
