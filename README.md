@@ -6,9 +6,9 @@
 
 把厦门大学分散的功能，装进一个好看的 App 里。
 
-### 从 [GitHub Releases](https://github.com/Lormited/xmu-commute/releases/latest) 下载
+### 从 [GitHub Releases](https://github.com/Lormited/xmuc/releases/latest) 下载
 
-[![Latest release](https://img.shields.io/github/v/release/Lormited/xmu-commute?label=release)](https://github.com/Lormited/xmu-commute/releases)
+[![Latest release](https://img.shields.io/github/v/release/Lormited/xmuc?label=release)](https://github.com/Lormited/xmuc/releases)
 [![Platform](https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white)](#下载)
 
 ## 功能与计划
