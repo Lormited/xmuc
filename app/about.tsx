@@ -1,4 +1,4 @@
-import { Linking, Switch, Text } from 'react-native';
+import { Linking, Switch, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useLearning } from '@/learning-context';
 import { DetailScreen, RowGroup, SettingRow, settingSwitchColors, s } from '@/ui';
@@ -12,7 +12,10 @@ export default function About() {
     await setSettings({ developerModeUnlocked: true, developerMode: enabled });
   }
   return <DetailScreen title="关于">
-    <Text style={[s.title, { textAlign: 'center' }]}>厦课</Text>
+    <View style={{ gap: 6 }}>
+      <Text style={[s.title, { textAlign: 'center' }]}>厦课</Text>
+      <Text style={[s.body, { textAlign: 'center' }]}>把厦门大学分散的功能，装进一个好看的 App 里。</Text>
+    </View>
     <RowGroup>
       {!demo && <SettingRow haptic icon="logo-github" title="GitHub 仓库" onPress={() => { void Linking.openURL('https://github.com/Lormited/xmu-commute').catch(() => showSystemToast('无法打开仓库')); }} />}
       {!demo && <VersionUpdateSettings automatic={data.ready ? data.autoCheckUpdates : undefined} onAutomaticChange={enabled => { void setSettings({ autoCheckUpdates: enabled }); }}
