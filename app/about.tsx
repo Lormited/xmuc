@@ -18,7 +18,7 @@ export default function About() {
   }
   return <DetailScreen title="关于">
     <View style={{ gap: 6, alignItems: 'center' }}>
-      <AppIcon size={88} />
+      <AppIcon size={88} withBackground />
       <Text style={[s.title, { textAlign: 'center' }]}>厦课</Text>
       <Text style={[s.body, { textAlign: 'center' }]}>把厦门大学分散的功能，装进一个好看的 App 里。</Text>
     </View>

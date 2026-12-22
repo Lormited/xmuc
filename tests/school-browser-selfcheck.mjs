@@ -2172,7 +2172,7 @@ function pages(f, { development = true, reminders = null } = {}) {
       withRepeat: value => value, Easing: { linear: value => value } },
     '@expo/vector-icons/Ionicons': {}, 'expo-blur': { BlurView: 'BlurView' }, 'expo-linear-gradient': {},
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }, './press-guard': pressGuard,
-    './page-scroll': pageScroll, './status-motion': {}, './haptics': haptics, '../assets/icon-placeholder.png': 55,
+    './page-scroll': pageScroll, './status-motion': {}, './haptics': haptics, '../assets/icon-placeholder.png': 55, '../assets/icon-mark.png': 56,
   });
   const todayCard = loadPage('../src/today-course-card.tsx', { 'react-native': native, './learning-context': learningContext, './learning-model': model, './ui': ui });
   const pageMocks = { react, 'react-native': native, 'expo-router': { router, useFocusEffect: callback => focusEffects.push(callback) }, '@/learning-context': learningContext,
@@ -4216,9 +4216,10 @@ test('today shows the course carousel, account-style empty card, or unfetched pr
       assert.equal(slotStyle.backgroundColor ?? 'transparent', 'transparent');
       assert.equal(slotStyle.alignItems, 'center');
       assert.equal(slotStyle.justifyContent, 'center');
-      const logo = app.find(app.renderCards(slot), (props, node) => node.type === 'Image' && props.source === 55);
+      const logo = app.find(app.renderCards(slot), (props, node) => node.type === 'Image' && props.source === 56);
       assert.equal(logo?.props.style.width, 32);
       assert.equal(logo?.props.style.height, 32);
+      assert.equal(logo.props.style.borderRadius, 0);
       assert.equal(logo?.props.resizeMode, 'contain');
       assert.equal(React.Children.toArray(header.props.children)[1].props.style[1].textAlign, 'right');
       assert.equal(carousel.props.snapToInterval, 312);
@@ -4247,9 +4248,10 @@ test('today shows the course carousel, account-style empty card, or unfetched pr
       assert.equal(surface.justifyContent, 'space-between', scenario);
       assert.equal(surface.backgroundColor, 'rgba(255,255,255,0.52)', scenario);
       assert.equal(surface.borderRadius, 28, scenario);
-      const icon = app.find(app.renderCards(rendered), (props, node) => node.type === 'Image' && props.source === 55);
+      const icon = app.find(app.renderCards(rendered), (props, node) => node.type === 'Image' && props.source === 56);
       assert.equal(icon?.props.style.width, 32, scenario);
       assert.equal(icon?.props.style.height, 32, scenario);
+      assert.equal(icon.props.style.borderRadius, 0, scenario);
       assert.equal(icon?.props.resizeMode, 'contain', scenario);
       assert.equal(heading.props.style.fontSize, 24, scenario);
       assert.equal(heading.props.style.lineHeight, 32, scenario);
@@ -4982,9 +4984,10 @@ test('six signed-out pages show the profile account card and open school login',
       const children = React.Children.toArray(header.props.children);
       const icon = children[accountCardStyle === 'original' ? 1 : 0];
       assert.equal(icon?.type, 'Image', label);
-      assert.equal(icon.props.source, 55, label);
+      assert.equal(icon.props.source, 56, label);
       assert.equal(icon.props.style.width, expectedIconSize, label);
       assert.equal(icon.props.style.height, expectedIconSize, label);
+      assert.equal(icon.props.style.borderRadius, 0, label);
       assert.equal(icon.props.resizeMode, 'contain', label);
       const login = app.find(surface, props => props?.label === '学校统一登录');
       assert.equal(login?.props.disabled, false, label);
@@ -5017,9 +5020,10 @@ test('signed-in profile preserves account information and placement in both card
     const original = accountCardStyle === 'original';
     const logo = items[original ? 1 : 0];
     assert.equal(logo?.type, 'Image');
-    assert.equal(logo.props.source, 55);
+    assert.equal(logo.props.source, 56);
     assert.equal(logo.props.style.width, original ? 28 : 32);
     assert.equal(logo.props.style.height, original ? 28 : 32);
+    assert.equal(logo.props.style.borderRadius, 0);
     assert.ok(app.find(original ? items[0] : information, p => p?.accessibilityLabel === heading.props.accessibilityLabel));
     assert.ok(app.find(information, p => p?.children === recoveryAccount.name));
     assert.ok(app.find(original ? information : items[1], p => p?.children === '学校账号'));
