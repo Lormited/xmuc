@@ -31,7 +31,7 @@ const baseConfig = {
         locationFullAccuracyPermission: false,
       },
     ],
-    ['expo-notifications', { icon: './assets/icon-mark.png', color: '#2C062C' }],
+    'expo-notifications',
   ],
   ios: {
     supportsTablet: false,
