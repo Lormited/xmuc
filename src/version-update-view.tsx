@@ -69,7 +69,8 @@ export function VersionUpdateProvider({ automatic, children }: { automatic: bool
 export function CurrentVersionRow({ onUnlock }: { onUnlock: () => void }) {
   const update = useContext(UpdateContext);
   if (!update || Platform.OS !== 'android') return null;
-  return <SettingRow haptic icon="information-circle-outline" title="当前版本" value={Constants.expoConfig?.version} onPress={() => update.press(onUnlock)} />;
+  const version = Constants.expoConfig?.version;
+  return <SettingRow haptic icon="information-circle-outline" title="版本" description={version ? `v${version}` : undefined} trailing={false} onPress={() => update.press(onUnlock)} />;
 }
 
 export function AutomaticUpdateRow({ automatic, onAutomaticChange }: {

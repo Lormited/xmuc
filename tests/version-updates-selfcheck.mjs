@@ -307,7 +307,7 @@ function updateView(check = installed => checkLatestRelease(installed, response(
     get installs() { return installs; },
     get task() { return task; },
     unmountSheet() { for (const hook of sheetHooks) hook.cleanup?.(); sheetHooks.length = 0; },
-    press() { find(aboutPage(), node => node.props?.title === '当前版本').props.onPress(); },
+    press() { find(aboutPage(), node => node.props?.title === '版本').props.onPress(); },
   };
 }
 mock.timers.enable({ apis: ['setTimeout'] });
@@ -328,10 +328,12 @@ try {
     app.find(settings, node => node.props?.title === '自动检查更新').props.trailing.props.onValueChange(false);
     assert.deepEqual(app.automaticChanges, [false]);
     assert.equal(app.feedback, 1);
-    const versionRow = app.find(settings, node => node.props?.title === '当前版本');
+    const versionRow = app.find(settings, node => node.props?.title === '版本');
     assert.equal(versionRow.props.icon, 'information-circle-outline');
     assert.equal(versionRow.props.haptic, true);
-    assert.equal(versionRow.props.value, '0.9.99');
+    assert.equal(versionRow.props.description, 'v0.9.99');
+    assert.equal(versionRow.props.value, undefined);
+    assert.equal(versionRow.props.trailing, false);
     app.press();
     assert.deepEqual(app.navigations, []);
     await tick(500);

@@ -23,6 +23,10 @@ try {
     assert.equal(config.android.adaptiveIcon, undefined, variant);
     const splash = config.plugins.find(plugin => Array.isArray(plugin) && plugin[0] === 'expo-splash-screen');
     assert.deepEqual(splash?.[1], { image: './assets/icon-mark.png', imageWidth: 144, backgroundColor: '#FDEDEE' }, variant);
+    const notifications = config.plugins.find(plugin => Array.isArray(plugin) && plugin[0] === 'expo-notifications');
+    assert.deepEqual(notifications?.[1], { icon: './assets/icon-mark.png', color: '#2C062C' }, variant);
+    const mark = readFileSync(new URL('../assets/icon-mark.png', import.meta.url));
+    assert.equal(mark.readUInt32BE(16), mark.readUInt32BE(20), 'the shared notification PNG must be square');
     const bytes = readFileSync(new URL('../' + icon, import.meta.url));
     assert.equal(createHash('sha256').update(bytes).digest('hex'),
       '8ed01e7ca1fd006b731462b89b920f2d81c52f02cb67de71d44119516201637c', variant);

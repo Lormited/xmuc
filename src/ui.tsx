@@ -21,8 +21,8 @@ export type IconName = keyof typeof Ionicons.glyphMap;
 export function Icon({ name, size = 21, color = c.icon }: { name: IconName; size?: number; color?: string }) {
   return <Ionicons name={name} size={size} color={color} />;
 }
-export function AppIcon({ size = 32, withBackground = false }: { size?: number; withBackground?: boolean }) {
-  return <Image accessible={false} source={withBackground ? require('../assets/icon-placeholder.png') : require('../assets/icon-mark.png')} resizeMode="contain" style={{ width: size, height: size, borderRadius: withBackground ? size / 5 : 0 }} />;
+export function AppIcon({ size = 32 }: { size?: number }) {
+  return <Image accessible={false} source={require('../assets/icon-mark.png')} resizeMode="contain" style={{ width: size, height: size }} />;
 }
 export function Tap({ children, onPress, onLongPress, label, style, disabled = false, testID, hitSlop = 4, role = 'button', accessibilityHint, accessibilityState, haptic = false }: {
   children?: ReactNode; onPress: () => void; onLongPress?: () => void; label?: string; style?: StyleProp<ViewStyle>; disabled?: boolean; testID?: string; hitSlop?: number; role?: AccessibilityRole; accessibilityHint?: string; accessibilityState?: AccessibilityState; haptic?: boolean;
