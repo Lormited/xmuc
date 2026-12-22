@@ -1,14 +1,18 @@
+import { useEffect } from 'react';
 import { View } from 'react-native';
 import { Stack, useNavigationContainerRef } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useFonts } from 'expo-font';
+import * as SplashScreen from 'expo-splash-screen';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { LearningProvider, useLearning } from '@/learning-context';
 import { styleSheets } from '@/style-options';
 import { NotificationBridge } from '@/notification-bridge';
 import { VersionUpdateProvider } from '@/version-update-view';
+
+void SplashScreen.preventAutoHideAsync();
 
 function Navigation() {
   const { demo, reducedMotion, attendanceDismissed } = useLearning();
@@ -50,11 +54,15 @@ function Navigation() {
 }
 function AppContent() {
   const { data } = useLearning();
-  return <VersionUpdateProvider automatic={data.ready ? data.autoCheckUpdates : undefined}><Navigation /><NotificationBridge /></VersionUpdateProvider>;
+  const [fontsReady, fontError] = useFonts(Ionicons.font);
+  const ready = fontsReady && data.ready;
+  useEffect(() => {
+    if (ready) SplashScreen.hide();
+  }, [ready]);
+  if (fontError) throw fontError;
+  if (!ready) return null;
+  return <VersionUpdateProvider automatic={data.autoCheckUpdates}><Navigation /><NotificationBridge /></VersionUpdateProvider>;
 }
 export default function Layout() {
-  const [fontsReady, fontError] = useFonts(Ionicons.font);
-  if (fontError) throw fontError;
-  if (!fontsReady) return null;
   return <GestureHandlerRootView style={{ flex: 1 }}><SafeAreaProvider><LearningProvider><AppContent /></LearningProvider></SafeAreaProvider></GestureHandlerRootView>;
 }

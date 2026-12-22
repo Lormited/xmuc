@@ -25,7 +25,7 @@ export default function About() {
     <RowGroup>
       {!demo && <CurrentVersionRow onUnlock={() => { void unlockDeveloperMode(); }} />}
       {!demo && <SettingRow haptic icon="logo-github" title="GitHub 仓库" description={`github.com/${repository}`} onPress={() => { void Linking.openURL(`https://github.com/${repository}`).catch(() => showSystemToast('无法打开仓库')); }} />}
-      {!demo && <AutomaticUpdateRow automatic={data.ready ? data.autoCheckUpdates : undefined} onAutomaticChange={enabled => { void setSettings({ autoCheckUpdates: enabled }); }} />}
+      {!demo && <AutomaticUpdateRow automatic={data.autoCheckUpdates} onAutomaticChange={enabled => { void setSettings({ autoCheckUpdates: enabled }); }} />}
       {!demo && <SettingRow haptic icon="document-text-outline" title="查看日志" last={!data.developerModeUnlocked} onPress={() => router.push('/runtime-logs')} />}
       {!demo && data.developerModeUnlocked && <SettingRow icon="code-slash-outline" title="开发者模式" last={!data.developerMode} trailing={<Switch accessibilityLabel="开发者模式" value={data.developerMode}
         onValueChange={withLightFeedback((enabled: boolean) => { void setDeveloperMode(enabled); })} {...settingSwitchColors} />} />}

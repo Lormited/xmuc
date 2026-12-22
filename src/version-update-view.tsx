@@ -23,7 +23,7 @@ const UpdateContext = createContext<{
   show: (content: UpdateContent) => void;
 } | null>(null);
 
-export function VersionUpdateProvider({ automatic, children }: { automatic: boolean | undefined; children: ReactNode }) {
+export function VersionUpdateProvider({ automatic, children }: { automatic: boolean; children: ReactNode }) {
   const navigation = useRootNavigationState();
   const [content, setContent] = useState<UpdateContent | null>(null);
   const [presses] = useState(createVersionPresses);
@@ -73,9 +73,9 @@ export function CurrentVersionRow({ onUnlock }: { onUnlock: () => void }) {
 }
 
 export function AutomaticUpdateRow({ automatic, onAutomaticChange }: {
-  automatic?: boolean; onAutomaticChange: (enabled: boolean) => void;
+  automatic: boolean; onAutomaticChange: (enabled: boolean) => void;
 }) {
-  if (Platform.OS !== 'android' || automatic === undefined) return null;
+  if (Platform.OS !== 'android') return null;
   return <SettingRow icon="sync-outline" title="自动检查更新" trailing={<Switch accessibilityLabel="自动检查更新" value={automatic} onValueChange={withLightFeedback(onAutomaticChange)} {...settingSwitchColors} />} />;
 }
 

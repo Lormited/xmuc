@@ -98,9 +98,6 @@ for (const enabled of [true, false]) {
     calls.push(manual);
     assert.equal(release.version, '0.10.0');
   }, () => assert.fail('unexpected failure'), async () => { scans++; });
-  await checks.startup(undefined);
-  assert.deepEqual(calls, []);
-  assert.equal(scans, 0);
   await checks.startup(enabled);
   await checks.startup(true);
   assert.deepEqual(calls, enabled ? [false] : []);
@@ -518,20 +515,48 @@ try {
   mock.timers.reset();
 }
 {
-  const data = { ready: false, autoCheckUpdates: true };
+  const data = { ready: false, autoCheckUpdates: false };
   const layout = {};
+  let fontsReady = false, prevented = 0, hidden = 0, previousDeps, effect;
   const source = transpileSource('../app/_layout.tsx', ES2022);
   runInNewContext(source + '\nexports.AppContent = AppContent;', { exports: layout, require: name => ({
     'react/jsx-runtime': { jsx, jsxs },
-    '@/learning-context': { useLearning: () => ({ real: true, data }) },
+    react: { useEffect: (callback, deps) => {
+      if (!previousDeps || deps.some((item, index) => item !== previousDeps[index])) effect = callback;
+      previousDeps = deps;
+    } },
+    'expo-font': { useFonts: () => [fontsReady, null] },
+    '@expo/vector-icons/Ionicons': { default: { font: {} } },
+    'expo-splash-screen': { preventAutoHideAsync: () => { prevented++; }, hide: () => { hidden++; } },
+    'react-native-gesture-handler': { GestureHandlerRootView: 'GestureHandlerRootView' },
+    'react-native-safe-area-context': { SafeAreaProvider: 'SafeAreaProvider' },
+    '@/learning-context': { LearningProvider: 'LearningProvider', useLearning: () => ({ data }) },
     '@/version-update-view': { VersionUpdateProvider: 'UpdateProvider' },
     '@/notification-bridge': { NotificationBridge: 'NotificationBridge' },
   })[name] ?? {} });
-  assert.equal(layout.AppContent().props.automatic, undefined);
-  Object.assign(data, { ready: true, autoCheckUpdates: false });
-  assert.equal(layout.AppContent().props.automatic, false);
+  const render = () => {
+    effect = undefined;
+    const content = layout.AppContent();
+    effect?.();
+    return content;
+  };
+  assert.equal(render(), null, 'Hide the initial account placeholder while restoring local data');
+  assert.equal(prevented, 1);
+  assert.equal(layout.default().props.children.props.children.type, 'LearningProvider');
+  fontsReady = true;
+  assert.equal(render(), null, 'Fonts can finish before the local account restore');
+  fontsReady = false;
+  data.ready = true;
+  assert.equal(render(), null, 'Local restore can finish before fonts');
+  assert.equal(hidden, 0);
+  fontsReady = true;
+  const content = render();
+  assert.equal(content.props.automatic, false);
+  assert.ok(content.props.children.some(child => child.type === 'NotificationBridge'));
+  assert.equal(hidden, 1);
   data.autoCheckUpdates = true;
-  assert.equal(layout.AppContent().props.automatic, true);
+  assert.equal(render().props.automatic, true);
+  assert.equal(hidden, 1);
 }
 {
   const repo = new URL('../', import.meta.url);

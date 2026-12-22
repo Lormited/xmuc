@@ -95,8 +95,8 @@ export function createVersionUpdateChecks<T>(
     return checking;
   }
   return {
-    async startup(automatic: boolean | undefined) {
-      if (automatic === undefined || started) return;
+    async startup(automatic: boolean) {
+      if (started) return;
       started = true;
       if (automatic) await run(false);
       else await scanDownload().catch(() => {});

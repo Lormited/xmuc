@@ -11,6 +11,7 @@ const baseConfig = {
     'expo-router',
     'expo-status-bar',
     'expo-font',
+    ['expo-splash-screen', { image: './assets/icon-mark.png', imageWidth: 144, backgroundColor: '#FDEDEE' }],
     [
       'expo-camera',
       {

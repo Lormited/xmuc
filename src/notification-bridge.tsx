@@ -6,10 +6,10 @@ import { useLearning } from './learning-context';
 import { schoolLearning } from './school-reminder-device';
 
 export function NotificationBridge() {
-  const { demo, data: { ready } } = useLearning();
+  const { demo } = useLearning();
   const navigation = useRootNavigationState();
   useEffect(() => {
-    if (Platform.OS !== 'android' || !ready || !navigation?.key) return;
+    if (Platform.OS !== 'android' || !navigation?.key) return;
     let active = true;
     let subscription: { remove(): void } | undefined;
     void import('expo-notifications').then(api => {
@@ -42,6 +42,6 @@ export function NotificationBridge() {
       handle(api.getLastNotificationResponse());
     }).catch(() => {});
     return () => { active = false; subscription?.remove(); };
-  }, [demo, ready, navigation?.key]);
+  }, [demo, navigation?.key]);
   return null;
 }

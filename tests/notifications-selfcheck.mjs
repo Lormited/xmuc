@@ -1238,11 +1238,11 @@ for (const [action, stop] of [
   });
 }
 
-test('cold and warm taps wait for readiness and accept only the current account identity', async () => {
+test('cold and warm taps wait for navigation readiness and accept only the current account identity', async () => {
   const makeResponse = (identifier, data, date = monday(10), actionIdentifier = 'default') =>
     ({ actionIdentifier, notification: { date, request: { identifier, content: { data } } } });
   const cold = makeResponse('cold', { source: 'school', rollcallId: '81', accountId: 41 });
-  let last = cold, listener, cleanup, cleared = 0, removed = 0, ready = false, key;
+  let last = cold, listener, cleanup, cleared = 0, removed = 0, key;
   const routes = [], dismissed = [];
   const api = { DEFAULT_ACTION_IDENTIFIER: 'default',
     dismissNotificationAsync: async identifier => { dismissed.push(identifier); },
@@ -1253,15 +1253,13 @@ test('cold and warm taps wait for readiness and accept only the current account 
   const bridge = load('../src/notification-bridge.tsx', {
     react: { useEffect: effect => { cleanup = effect(); } }, 'react-native': { Platform: { OS: 'android' } },
     'expo-router': { router: { push: route => routes.push(route) }, useRootNavigationState: () => ({ key }) },
-    'expo-notifications': api, './learning-context': { useLearning: () => ({ data: { ready } }) },
+    'expo-notifications': api, './learning-context': { useLearning: () => ({ demo: false }) },
     './school-reminder-device': { schoolLearning: { getSnapshot: () => ({ authenticated: true, account: { lntId: 41 } }) } },
   });
   bridge.NotificationBridge(); await flush();
   assert.equal(listener, undefined);
+  assert.equal(last, cold, 'Preserve the saved response before navigation is ready');
   key = 'root';
-  bridge.NotificationBridge(); await flush();
-  assert.equal(listener, undefined);
-  ready = true;
   bridge.NotificationBridge(); await flush();
   listener(structuredClone(cold)); await flush();
   assert.deepEqual(routes.map(route => route.params.id), ['81']);
@@ -2302,7 +2300,7 @@ test('T39 notification taps during demo never open or queue a real school route'
   const bridge = load('../src/notification-bridge.tsx', {
     react: { useEffect: effect => { cleanup = effect(); } }, 'react-native': { Platform: { OS: 'android' } },
     'expo-router': { router: { push: route => routes.push(route) }, useRootNavigationState: () => ({ key: 'root' }) },
-    './learning-context': { useLearning: () => ({ demo, data: { ready: true } }) },
+    './learning-context': { useLearning: () => ({ demo }) },
     './school-reminder-device': { schoolLearning: { getSnapshot: () => ({ authenticated: true, account: { lntId: 41 } }) } },
     './runtime-logger': { logRuntime: () => {} },
     'expo-notifications': { DEFAULT_ACTION_IDENTIFIER: 'default',
