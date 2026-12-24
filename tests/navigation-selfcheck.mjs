@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
 import { jsx, jsxs } from 'react/jsx-runtime';
 import { ES2022, transpileSource } from './test-module.mjs';
@@ -18,14 +17,21 @@ try {
   for (const variant of ['dev', 'release']) {
     process.env.XMUC_VARIANT = variant;
     const config = appConfig();
-    const icon = config.android.icon ?? config.icon;
-    assert.equal(icon, './assets/icon-placeholder.png', variant);
-    assert.equal(config.android.adaptiveIcon, undefined, variant);
+    assert.equal(config.android.icon ?? config.icon, undefined, variant);
+    assert.deepEqual(config.android.adaptiveIcon, {
+      foregroundImage: './assets/icon-adaptive-foreground.png',
+      backgroundColor: '#FBEAEB',
+      monochromeImage: './assets/icon-adaptive-monochrome.png',
+    }, variant);
+    for (const layer of [config.android.adaptiveIcon.foregroundImage, config.android.adaptiveIcon.monochromeImage]) {
+      const image = readFileSync(new URL('../' + layer, import.meta.url));
+      assert.equal(image.readUInt32BE(16), 1024, layer);
+      assert.equal(image.readUInt32BE(20), 1024, layer);
+    }
     const splash = config.plugins.find(plugin => Array.isArray(plugin) && plugin[0] === 'expo-splash-screen');
     assert.deepEqual(splash?.[1], { image: './assets/icon-mark.png', imageWidth: 144, backgroundColor: '#FDEDEE' }, variant);
-    const bytes = readFileSync(new URL('../' + icon, import.meta.url));
-    assert.equal(createHash('sha256').update(bytes).digest('hex'),
-      '8ed01e7ca1fd006b731462b89b920f2d81c52f02cb67de71d44119516201637c', variant);
+    const notifications = config.plugins.find(plugin => plugin === 'expo-notifications' || Array.isArray(plugin) && plugin[0] === 'expo-notifications');
+    assert.equal(notifications, 'expo-notifications', variant);
   }
 } finally {
   if (originalVariant === undefined) delete process.env.XMUC_VARIANT;

@@ -3,7 +3,6 @@ import { versionCode } from './src/version-updates.ts';
 
 const baseConfig = {
   slug: 'xmuc',
-  icon: './assets/icon-placeholder.png',
   scheme: 'xmuc',
   orientation: 'portrait',
   userInterfaceStyle: 'light',
@@ -38,6 +37,11 @@ const baseConfig = {
     bundleIdentifier: 'dev.lormited.xmuc',
   },
   android: {
+    adaptiveIcon: {
+      foregroundImage: './assets/icon-adaptive-foreground.png',
+      backgroundColor: '#FBEAEB',
+      monochromeImage: './assets/icon-adaptive-monochrome.png',
+    },
     softwareKeyboardLayoutMode: 'resize',
     allowBackup: false,
   },
