@@ -94,9 +94,13 @@ export async function readScheduleTerms(device: Pick<SchoolDevice, 'read'>, acco
 
 export async function readTemporarySchedule(device: Pick<SchoolDevice, 'read'>, account: Account, term: ScheduleTerm, operation?: SchoolReadOperation): Promise<TemporarySchedule> {
   const params = { jwTermCode: term.jwTermCode };
-  const { weeks } = weeksFrom(await device.read('jwWeek', params, account, undefined, operation));
+  const [weekResponse, scheduleResponse] = await Promise.all([
+    device.read('jwWeek', params, account, undefined, operation),
+    device.read('jwSchedule', params, account, undefined, operation),
+  ]);
+  const { weeks } = weeksFrom(weekResponse);
   if (!weeks.includes(1)) throw Error('INVALID_WEEKS');
-  const rows = scheduleRowsFrom(await device.read('jwSchedule', params, account, undefined, operation));
+  const rows = scheduleRowsFrom(scheduleResponse);
   return { ...term, weeks, rows };
 }
 

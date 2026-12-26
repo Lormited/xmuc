@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Image, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions, type AccessibilityRole, type AccessibilityState, type StyleProp, type TextProps, type ViewStyle } from 'react-native';
-import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming, type SharedValue } from 'react-native-reanimated';
+import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming, type EntryAnimationsValues, type SharedValue } from 'react-native-reanimated';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -104,12 +104,20 @@ export function goBack() { if (router.canGoBack()) router.back(); else router.re
 export function DetailScreen({ title, children, resource }: { title: string; children: ReactNode; resource?: Resource }) {
   return <Screen back title={title} resource={resource}><View style={{ paddingHorizontal: 24, gap: 20 }}>{children}</View></Screen>;
 }
+function sheetEnter({ targetHeight }: EntryAnimationsValues) {
+  'worklet';
+  return {
+    initialValues: { transform: [{ translateY: targetHeight }] },
+    animations: { transform: [{ translateY: withTiming(0, { duration: 220, easing: Easing.out(Easing.cubic) }) }] },
+  };
+}
 export function SheetFrame({ children, onDismiss = goBack, style }: { children: ReactNode; onDismiss?: () => void; style?: StyleProp<ViewStyle> }) {
   const insets = useSafeAreaInsets();
+  const { reducedMotion } = useLearning();
   return <KeyboardAvoidingView behavior="padding" enabled={Platform.OS === 'ios'} style={{ flex: 1, justifyContent: 'flex-end', paddingTop: insets.top }}>
     <Tap label="关闭浮窗" onPress={onDismiss} hitSlop={0}
       style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.3)' }]} />
-    <View style={[{ flexShrink: 1, borderTopLeftRadius: 30, borderTopRightRadius: 30, overflow: 'hidden', backgroundColor: '#fcf8fc' }, style]}>{children}</View>
+    <Animated.View entering={reducedMotion ? undefined : sheetEnter} style={[{ flexShrink: 1, borderTopLeftRadius: 30, borderTopRightRadius: 30, overflow: 'hidden', backgroundColor: '#fcf8fc' }, style]}>{children}</Animated.View>
   </KeyboardAvoidingView>;
 }
 export function SheetScreen({ title, children, height = 332 }: { title: string; children: ReactNode; height?: number | 'auto' }) {

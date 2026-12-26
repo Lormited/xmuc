@@ -645,6 +645,7 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
       return true;
     } catch (error) {
       if (temporaryRequest !== request) return false;
+      request.abort();
       void logRuntime('jw-timetable', 'failed', error);
       throw Error(failureLabel({ kind: 'schedule', error }));
     } finally {

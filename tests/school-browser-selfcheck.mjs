@@ -2686,10 +2686,14 @@ test('account sheets fit content and keep scrolling bounded for different accoun
       assert.equal(frame.props.behavior, 'padding');
       assert.equal(frame.props.enabled, false);
       assert.equal(frame.props.style.justifyContent, 'flex-end');
-      assert.equal(frame.props.children[1].props.style[0].flexShrink, 1);
+      const movingPanel = frame.props.children[1];
+      assert.equal(movingPanel.type, 'AnimatedView');
+      assert.equal(typeof movingPanel.props.entering, 'function');
+      assert.equal(movingPanel.props.style[0].flexShrink, 1);
       assert.equal(panel.props.style.flexShrink, 1);
       const backdrop = frame.props.children[0];
       assert.equal(backdrop.props.label, '关闭浮窗');
+      assert.equal(backdrop.props.entering, undefined);
       const press = backdrop.type(backdrop.props).props;
       const start = { nativeEvent: { pageX: 100, pageY: 100 } };
       const dragged = { nativeEvent: { pageX: 100, pageY: 150 } };

@@ -15,11 +15,11 @@ import { VersionUpdateProvider } from '@/version-update-view';
 void SplashScreen.preventAutoHideAsync();
 
 function Navigation() {
-  const { demo, reducedMotion, attendanceDismissed } = useLearning();
+  const { demo, attendanceDismissed } = useLearning();
   const navigation = useNavigationContainerRef();
   const contentSheetOptions = {
     presentation: 'transparentModal', gestureEnabled: false, contentStyle: { backgroundColor: 'transparent' },
-    animation: reducedMotion ? 'fade' : 'slide_from_bottom',
+    animation: 'fade',
   } as const;
   return <View style={{ flex: 1, backgroundColor: '#f3edf5' }}>
     <StatusBar style="dark" />

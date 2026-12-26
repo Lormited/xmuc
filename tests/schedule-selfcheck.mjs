@@ -230,6 +230,8 @@ test('class reminders merge contiguous sections before excluding classes that ha
 test('open terms sort by code and temporary schedules read weeks and whole arrangements without groups or dates', async () => {
   const account = { lntId: 42, studentNumber: '001234', name: '测试同学' };
   const calls = [];
+  let resolveWeeks;
+  const pendingWeeks = new Promise(resolve => { resolveWeeks = resolve; });
   const device = { read: async (action, params, owner) => {
     assert.equal(owner, account);
     calls.push([action, params]);
@@ -238,7 +240,7 @@ test('open terms sort by code and temporary schedules read weeks and whole arran
       { XNXQDM: '20261', XNXQDM_DISPLAY: '2026-2027第1学期' },
       { XNXQDM: '20253', XNXQDM_DISPLAY: '2025-2026第3学期' },
     ] } } };
-    if (action === 'jwWeek') return { success: true, currentZc: '1', zcList: [{ ZC: '1' }, { ZC: '2' }, { ZC: '3' }] };
+    if (action === 'jwWeek') return pendingWeeks;
     assert.equal(action, 'jwSchedule');
     return { success: true, pkjgList: [
       { ...row, KCMC: '历史课程', ZCMC: '1-3周', JSXM: '旧教师' },
@@ -247,8 +249,10 @@ test('open terms sort by code and temporary schedules read weeks and whole arran
   } };
   const terms = await scheduleModule.readScheduleTerms(device, account);
   assert.deepEqual(terms.map(term => term.jwTermCode), ['20261', '20253', '20252']);
-  const temporary = await scheduleModule.readTemporarySchedule(device, account, terms[1]);
+  const reading = scheduleModule.readTemporarySchedule(device, account, terms[1]);
   assert.deepEqual(calls, [['jwTerms', undefined], ['jwWeek', { jwTermCode: '20253' }], ['jwSchedule', { jwTermCode: '20253' }]]);
+  resolveWeeks({ success: true, currentZc: '1', zcList: [{ ZC: '1' }, { ZC: '2' }, { ZC: '3' }] });
+  const temporary = await reading;
   const view = scheduleModule.schoolScheduleView({ courses, schedule: temporary }, new Date(at));
   assert.equal(view.currentWeek, 1);
   assert.equal(view.weeks, 3);

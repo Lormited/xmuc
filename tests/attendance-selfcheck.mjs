@@ -217,6 +217,7 @@ function screen(learning, params, { location = {}, platform = 'android', parent,
     const options = find(node => node.props?.name === name, layoutTree).props.options;
     assert.equal(options.presentation, 'transparentModal', name);
     assert.equal(options.gestureEnabled, false, name);
+    assert.equal(options.animation, 'fade', name);
   }
   function stack() {
     const descriptors = Object.fromEntries(stackState.routes.map(item => [item.key, { navigation, options: item.name === 'attendance' ? attendanceProps.options : {} }]));
