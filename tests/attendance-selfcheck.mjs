@@ -441,27 +441,62 @@ test('disabling developer mode during a simulated query cancels its receipt', as
   assert.deepEqual(app.uploads, []);
 });
 
-test('the number sheet only gates queries with developer preferences and still uploads successful manual codes', async () => {
-  const { app, answers } = await realScreen();
-  const button = () => app.find(node => node.props?.label === '查询签到码');
-  const hint = () => app.find(node => typeof node.props?.children === 'string' && node.props.children.includes('输入四位签到码后自动提交'));
-  assert.equal(button(), undefined);
-  assert.equal(hint(), undefined);
-  await app.context.setSettings({ developerModeUnlocked: true, developerMode: true }); app.rerender();
-  assert.equal(button(), undefined);
-  await app.context.setSettings({ attendanceCodeQuery: true }); app.rerender();
-  assert.ok(button());
-  assert.equal(hint(), undefined);
-  await app.context.setSettings({ developerMode: false }); app.rerender();
-  assert.equal(button(), undefined);
-  await app.context.setSettings({ developerMode: true }); app.rerender();
-  assert.ok(button());
-  await app.context.setSettings({ attendanceCodeQuery: false }); app.rerender();
-  assert.equal(button(), undefined);
+for (const developerMode of [false, true]) for (const attendanceCodeQuery of [false, true]) {
+  test(`T93 number attendance with developer mode ${developerMode} and sharing ${attendanceCodeQuery}`, async () => {
+    const { app, answers } = await realScreen();
+    await app.context.setSettings({ developerModeUnlocked: true, developerMode, attendanceCodeQuery }); app.rerender();
+    const enabled = developerMode && attendanceCodeQuery;
+    assert.equal(!!app.find(node => node.props?.label === '查询签到码'), enabled);
+    app.enter('0206'); await app.flush();
+    assert.deepEqual(answers, [{ id: '81', code: '0206' }]);
+    assert.ok(app.find(node => node.type === 'Text' && node.props.children === '学校确认签到成功'));
+    assert.deepEqual(app.queries, []);
+    assert.deepEqual(app.uploads, enabled ? [{ id: '81', code: '0206', courseName: '学校返回的活动名称', attendanceStartAt: '2026-12-09T08:30:00+08:00' }] : []);
+  });
+}
+
+for (const setting of ['developerMode', 'attendanceCodeQuery']) {
+  test(`T93 uses the latest ${setting} when a school receipt arrives`, async () => {
+    for (const initiallyEnabled of [false, true]) {
+      const { promise, resolve } = Promise.withResolvers();
+      const { app, answers } = await realScreen(() => promise);
+      await app.context.setSettings({ developerModeUnlocked: true, developerMode: true, attendanceCodeQuery: true, [setting]: initiallyEnabled });
+      app.rerender();
+      app.enter('0206'); await app.flush();
+      assert.deepEqual(answers, [{ id: '81', code: '0206' }]);
+      await app.context.setSettings({ [setting]: !initiallyEnabled });
+      resolve({ result: 'success', message: '学校确认签到成功' });
+      await app.flush();
+      assert.ok(app.find(node => node.type === 'Text' && node.props.children === '学校确认签到成功'));
+      assert.equal(app.uploads.length, initiallyEnabled ? 0 : 1);
+      assert.deepEqual(app.queries, []);
+    }
+  });
+
+  test(`T93 a captured query button cannot request a code after closing ${setting}`, async () => {
+    const { app, answers } = await realScreen();
+    await app.context.setSettings({ developerModeUnlocked: true, developerMode: true, attendanceCodeQuery: true });
+    app.rerender();
+    const query = app.find(node => node.props?.label === '查询签到码').props.onPress;
+    await app.context.setSettings({ [setting]: false });
+    query();
+    await app.flush();
+    assert.deepEqual(app.queries, []);
+    assert.equal(app.find(node => node.props?.label === '查询签到码'), undefined);
+    app.enter('0206'); await app.flush();
+    assert.deepEqual(answers, [{ id: '81', code: '0206' }]);
+    assert.deepEqual(app.uploads, []);
+  });
+}
+
+test('T93 school rejection never shares the attempted number code', async () => {
+  const { app, answers } = await realScreen(async () => ({ result: 'failed', message: '学校拒绝签到' }));
+  await app.context.setSettings({ developerModeUnlocked: true, developerMode: true, attendanceCodeQuery: true }); app.rerender();
   app.enter('0206'); await app.flush();
   assert.deepEqual(answers, [{ id: '81', code: '0206' }]);
+  assert.equal(app.toasts.at(-1), '学校拒绝签到');
   assert.deepEqual(app.queries, []);
-  assert.deepEqual(app.uploads, [{ id: '81', code: '0206', courseName: '学校返回的活动名称', attendanceStartAt: '2026-12-09T08:30:00+08:00' }]);
+  assert.deepEqual(app.uploads, []);
 });
 
 test('a missing worker record shows a query error without filling or submitting', async () => {
@@ -793,7 +828,9 @@ test('real network errors show an uncertain result; explicit re-entry and manual
     if (++attempt === 1) throw Object.assign(Error('private transport error'), { code: 'NETWORK', system: 'lnt' });
     return { result: 'success', message: '学校确认签到成功' };
   });
+  await app.context.setSettings({ developerModeUnlocked: true, developerMode: true, attendanceCodeQuery: true }); app.rerender();
   app.enter('0206'); await app.flush();
+  assert.deepEqual(app.uploads, []);
   assert.match(app.toasts.at(-1), /网络连接失败.*提交结果未知，请核实本人记录/);
   assert.equal(app.find(node => node.props?.accessibilityRole === 'alert'), undefined);
   app.advance(1000); await app.flush();
@@ -805,6 +842,7 @@ test('real network errors show an uncertain result; explicit re-entry and manual
   assert.equal(app.find(node => node.type === 'TextInput').props.value, '');
   app.enter('0000'); await app.flush();
   assert.deepEqual(answers.map(item => item.code), ['0206', '0000']);
+  assert.deepEqual(app.uploads.map(item => item.code), ['0000']);
   assert.ok(app.find(node => node.type === 'Text' && node.props.children === '学校确认签到成功'));
   app.close(); app.dismiss(); app.transitionEnd(true); app.advance(1000);
   assert.equal(app.backRequests, 1);
@@ -825,13 +863,17 @@ test('closing a real request before its receipt keeps the write result and preve
 
 test('real ended and expired-session feedback use the same sheet without pretending to succeed', async () => {
   const ended = await realScreen(async () => ({ result: 'ended', message: '学校提示：活动已结束' }));
+  await ended.app.context.setSettings({ developerModeUnlocked: true, developerMode: true, attendanceCodeQuery: true }); ended.app.rerender();
   ended.app.enter('0206'); await ended.app.flush();
+  assert.deepEqual(ended.app.uploads, []);
   assert.ok(ended.app.find(node => node.type === 'Text' && node.props.children === '学校提示：活动已结束'));
   ended.app.advance(1000); ended.app.dismiss(); ended.app.transitionEnd(true);
   assert.deepEqual(ended.app.state.rollcalls.map(item => item.id), ['82']);
   const expired = await realScreen(async () => { throw Object.assign(Error('private'), { code: 'AUTH_REQUIRED', system: 'lnt' }); });
   const account = expired.learning.getSnapshot().account;
+  await expired.app.context.setSettings({ developerModeUnlocked: true, developerMode: true, attendanceCodeQuery: true }); expired.app.rerender();
   expired.app.enter('0206'); await expired.app.flush();
+  assert.deepEqual(expired.app.uploads, []);
   assert.match(expired.app.toasts.at(-1), /畅课登录失效/);
   assert.ok(expired.app.find(node => node.props?.label === '重新签到'));
   expired.app.advance(1000); await expired.app.flush();
@@ -1299,12 +1341,14 @@ test('installed native-stack dismissal consumes school receipts for each method 
   for (const method of ['number', 'qr', 'radar']) for (const close of ['auto', 'manual', 'gesture', 'system-back']) {
     const id = '81';
     const { app } = await realScreen(undefined, method, id, location);
-    await app.flush();
+    await app.context.setSettings({ developerModeUnlocked: true, developerMode: true, attendanceCodeQuery: true }); await app.flush();
     if (method === 'number') app.enter('0206');
     else if (method === 'qr') app.find(node => node.type === 'QrAttendance').props.onScan(JSON.stringify({ rollcallId: id, data: 'valid' }));
     else app.find(node => node.props?.label === '获取位置并签到').props.onPress();
     await app.flush();
     assert.equal(app.state.pendingAttendance[id], 'success');
+    assert.deepEqual(app.queries, []);
+    assert.equal(app.uploads.length, method === 'number' ? 1 : 0);
     assert.ok(app.state.rollcalls.some(item => item.id === id), 'keep the card while its successful receipt is open');
     if (close === 'auto') app.advance(1000);
     if (close === 'manual') app.close();
@@ -1347,6 +1391,7 @@ test('T39 demo number sheet accepts input without queries, submissions or receip
   assert.equal(learning.getSnapshot(), before);
   assert.deepEqual(answers, []);
   assert.deepEqual(app.queries, []);
+  assert.deepEqual(app.uploads, []);
 });
 
 test('T39 demo blocks direct access to private and writable routes and preserves the exit', async () => {

@@ -18,7 +18,7 @@ const maxLocationAgeSeconds = 3;
 let androidFix: LocationRequest | null = null;
 
 export default function Attendance() {
-  const { demo, simulations, endSimulation, data, timetable, submitNumber, submitQr, submitLocation } = useLearning();
+  const { demo, simulations, endSimulation, data, timetable, submitNumber, submitQr, submitLocation, canShareAttendanceCode } = useLearning();
   const { id, simulationId } = useLocalSearchParams<{ id?: string; simulationId?: string }>();
   const navigation = useNavigation();
   const focused = useIsFocused();
@@ -44,7 +44,7 @@ export default function Attendance() {
   const receiptTitle = phase === 'success' ? '签到成功' : phase === 'ended' ? '签到已结束' : null;
   const eligible = simulated ? !!local : !!rollcall && data.authenticated && !data.loggingIn && !data.pendingAttendance[rollcallId] && !data.attendance[rollcallId];
   const method = local?.method ?? rollcall?.method ?? receiptMethod ?? 'number';
-  const showQuery = !demo && data.developerMode && data.attendanceCodeQuery;
+  const showQuery = canShareAttendanceCode();
   const panelHeight = method === 'number' ? phase === 'failed' ? 316 : phase === 'input' && eligible && !showQuery ? 184 : 256 : 408;
   useEffect(() => {
     mounted.current = true;
@@ -88,7 +88,7 @@ export default function Attendance() {
 
   const activityTitle = rollcall?.title ?? (rollcall && timetable.courseFor(rollcall.courseId)?.title) ?? '签到活动';
   function finishSchoolReceipt(receipt: AttendanceReceipt, numberCode?: string) {
-    if (receipt.result === 'success' && rollcall?.method === 'number' && numberCode) {
+    if (receipt.result === 'success' && rollcall?.method === 'number' && numberCode && canShareAttendanceCode()) {
       void uploadAttendanceCodeTest({
         code: numberCode,
         id: rollcall.id,
@@ -232,7 +232,7 @@ export default function Attendance() {
     if (method === 'number') field.current?.focus();
   }
   async function queryCode() {
-    if (!showQuery || !eligible || queryLock.current || simulated && !navigation.isFocused()) return;
+    if (!canShareAttendanceCode() || !eligible || queryLock.current || simulated && !navigation.isFocused()) return;
     queryLock.current = true;
     setQuerying(true);
     try {
