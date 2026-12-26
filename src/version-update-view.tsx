@@ -60,7 +60,7 @@ export function VersionUpdateProvider({ automatic, children }: { automatic: bool
     checks.discardPendingReport();
     report({ release: {
       version: '9.9.9', simulated: true,
-      body: '## 本次更新\n- 优化课程与作业展示。\n- 修复若干问题。',
+      body: '### ✨ 新增\n- 今日页可以查看上课地点。\n\n### 🧩 修复\n- 修复刷新课表后仍显示旧教室的问题。',
     } }, true);
   }
   return <UpdateContext.Provider value={{ press, simulateRelease, content, show: setContent }}>{children}</UpdateContext.Provider>;
@@ -86,17 +86,26 @@ export function VersionUpdateDebugRow() {
   return <SettingRow haptic icon="cloud-download-outline" title="模拟发现新版本" onPress={update.simulateRelease} />;
 }
 
+function releaseNoteSections(body: string) {
+  return body.split(/(?=^ {0,3}#{1,6}[ \t])/m).flatMap(section => {
+    const [heading, ...lines] = section.split(/\r?\n/);
+    const match = /^ {0,3}(#{2,3})[ \t]+(\S.*?)(?:[ \t]+#+)?[ \t]*$/.exec(heading);
+    if (!match || (match[1] === '##' && match[2] !== '本次更新')) return [];
+    const items = lines.flatMap(line => {
+      const item = /^ {0,3}(?:[-*+]|\d+[.)])[ \t]+(\S.*)$/.exec(line);
+      return item ? [item[1].trimEnd()] : [];
+    });
+    return items.length ? [{ title: match[1] === '###' ? match[2] : undefined, items }] : [];
+  });
+}
+
 export function VersionUpdateSheet() {
   const update = useContext(UpdateContext);
   const content = update?.content;
   const download = content && 'download' in content ? content.download : null;
   const release = content && 'release' in content ? content.release : null;
   const target = release ?? download;
-  const section = release?.body.split(/^ {0,3}##[ \t]+/m).slice(1)
-    .find(part => /^本次更新(?:[ \t]+#+)?[ \t]*(?:\r?\n|$)/.test(part));
-  const items = section?.split(/\r?\n/).slice(1)
-    .map(line => line.trim().replace(/^(?:[-*+]|\d+[.)])[ \t]+/, ''))
-    .filter(Boolean) ?? [];
+  const sections = releaseNoteSections(release?.body ?? '');
   const downloaded = download?.status === 'downloaded';
   const [working, setWorking] = useState(false);
   const downloading = download?.status === 'downloading';
@@ -151,7 +160,10 @@ export function VersionUpdateSheet() {
   return <SheetScreen title="版本更新" height="auto">
     {target && <>
       <Text style={s.title}>厦课 {target.version}</Text>
-      {items.map((item, index) => <Text key={index} style={s.body}>• {item}</Text>)}
+      {sections.map(({ title, items }, index) => <View key={index} style={{ gap: 4 }}>
+        {title && <Text accessibilityRole="header" style={s.sectionTitle}>{title}</Text>}
+        {items.map((item, itemIndex) => <Text key={itemIndex} style={s.body}>• {item}</Text>)}
+      </View>)}
       {release && <Button secondary label="查看完整说明" onPress={() => {
         void Linking.openURL(`https://github.com/${repository}/releases/tag/v${release.version}`).catch(() => showSystemToast('无法打开完整说明'));
       }} />}

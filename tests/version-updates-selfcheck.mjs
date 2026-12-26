@@ -437,9 +437,13 @@ try {
     assert.deepEqual(failedUnlock.nativeToasts, []);
     assert.equal(failedUnlock.checks, 0);
 
-    for (const [body, items] of [
-      ['![横幅](https://example.com/banner.png)\n[下载](https://example.com)\n## 本次更新\n- 修复签到\n* 优化课表\n## 下载\n- 其他内容', ['修复签到', '优化课表']],
-      ['## 说明\r\n其他信息\r\n## 本次更新\r\n1. 修复签到\r\n2. 优化课表', ['修复签到', '优化课表']],
+    for (const [body, lines] of [
+      ['![横幅](https://example.com/banner.png)\n[下载](https://example.com)\n## 本次更新\n- 修复签到\n* 优化课表\n## 下载\n- 其他内容', ['• 修复签到', '• 优化课表']],
+      ['## 说明\r\n其他信息\r\n## 本次更新\r\n1. 修复签到\r\n2. 优化课表', ['• 修复签到', '• 优化课表']],
+      ['### ✨ 新增\n- 桌面课表\n- 考试提醒\n### ⚙️ 修改 ###\n- 按开考时间排序\n### 🚀 改进\n### 🧩 修复\n- 刷新后仍显示旧教室\n## 界面预览\n- 其他内容',
+        ['✨ 新增', '• 桌面课表', '• 考试提醒', '⚙️ 修改', '• 按开考时间排序', '🧩 修复', '• 刷新后仍显示旧教室']],
+      ['这是厦课的第一版。\n\n### 首版功能\n\n- 查课表和作业。\n- 课堂签到。\n\n## 界面预览\n![课表](https://example.com/schedule.png)',
+        ['首版功能', '• 查课表和作业。', '• 课堂签到。']],
       ['## 其他章节\n- 其他内容', []],
       ['## 本次更新\n\n## 其他章节\n- 其他内容', []],
       ['## 本次更新', []],
@@ -450,12 +454,13 @@ try {
       result.provider(true); await tick();
       assert.deepEqual(result.navigations, ['/version-update']);
       const summary = result.sheet();
-      assert.ok(result.find(summary, node => hasText(node, '厦课 1.0.1')));
+      const text = [];
+      result.find(summary, node => {
+        if (node.type === 'Text') text.push([node.props.children].flat(Infinity).join(''));
+        return false;
+      });
+      assert.deepEqual(text, ['厦课 1.0.1', ...lines]);
       assert.ok(result.find(summary, node => node.props?.label === '下载'));
-      for (const item of items) assert.ok(result.find(summary, node => hasText(node, '• ' + item)), item);
-      for (const hidden of ['横幅', '其他内容', '其他信息', '## 本次更新', 'https://example.com']) {
-        assert.equal(result.find(summary, node => node.type === 'Text' && String(node.props.children).includes(hidden)), undefined);
-      }
       const full = result.find(summary, node => node.props?.label === '查看完整说明');
       assert.ok(full);
       full.props.onPress(); await tick();
@@ -499,7 +504,8 @@ try {
   debugRow.props.onPress();
   assert.deepEqual(simulated.navigations, ['/version-update']);
   assert.ok(simulated.find(simulated.sheet(), node => hasText(node, '厦课 9.9.9')));
-  assert.ok(simulated.find(simulated.sheet(), node => hasText(node, '• 优化课程与作业展示。')));
+  assert.ok(simulated.find(simulated.sheet(), node => hasText(node, '✨ 新增')));
+  assert.ok(simulated.find(simulated.sheet(), node => hasText(node, '• 今日页可以查看上课地点。')));
   simulated.find(simulated.sheet(), node => node.props?.label === '下载').props.onPress();
   await tick();
   assert.deepEqual(simulated.nativeToasts, [['模拟版本仅用于验收', 0]]);
