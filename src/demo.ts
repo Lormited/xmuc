@@ -70,6 +70,7 @@ export function demoSnapshot(real: LearningSnapshot, mode: NonNullable<DemoMode>
     ...settingsFrom(real), account, accounts: [account], ready: true, authenticated: true,
     loggingIn: false, loginProgress: null, metadataRestoreFailed: false, reminderCleanupFailed: false,
     refreshing: false, message: null, homeRefreshAt: now,
+    scheduleTerms: null, temporarySchedule: null, scheduleTermLoading: false,
     ...samples[mode], examRefreshing: false, examMessage: null,
     historyRefreshing: false, historyMessage: null, historyAt: at,
     term, coursesAt: at, scheduleAt: at, todosAt: at, rollcallsAt: at,

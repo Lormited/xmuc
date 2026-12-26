@@ -79,6 +79,10 @@ function useSchoolData(demo: boolean) {
   return data;
 }
 
+function clampWeek(timetable: ReturnType<typeof schoolScheduleView>, value: number) {
+  return Math.max(timetable.minWeek, Math.min(timetable.weeks, value));
+}
+
 function useLearningValue() {
   const learning = schoolLearning;
   const [demoMode, setDemoMode] = useState<DemoMode>(null);
@@ -119,18 +123,32 @@ function useLearningValue() {
   const [previousScheduleDay, setScheduleDay] = useState(scheduleDay);
   const syncScheduleDay = useCallback(() => { if (!demo) setScheduleDay(historyDate(new Date())); }, [demo]);
   if (previousScheduleDay !== scheduleDay) setScheduleDay(scheduleDay);
-  const { courses, schedule } = data;
+  const { courses, schedule, temporarySchedule } = data;
   const timetableDay = historyDate(now);
   const timetable = useMemo(() => schoolScheduleView({ courses, schedule }, new Date(timetableDay + 'T00:00:00+08:00')), [courses, schedule, timetableDay]);
-  function clampWeek(value: number) {
-    return Math.max(timetable.minWeek, Math.min(timetable.weeks, value));
-  }
-  const currentScheduleWeek = clampWeek(timetable.weekFor(new Date(scheduleDay + 'T00:00:00+08:00')));
-  const week = selectedWeek && selectedWeek.term === schedule?.jwTermCode
-    ? clampWeek(selectedWeek.week) : currentScheduleWeek;
+  const temporaryTimetable = useMemo(() => temporarySchedule ? schoolScheduleView({ courses: [], schedule: temporarySchedule }) : null, [temporarySchedule]);
+  const scheduleTimetable = temporaryTimetable ?? timetable;
+  const timetableForTerm = (term?: string) => term ? (temporarySchedule?.jwTermCode === term ? temporaryTimetable : null) : timetable;
+  const scheduleTerm = temporarySchedule?.jwTermCode ?? schedule?.jwTermCode;
+  const currentScheduleWeek = clampWeek(timetable, timetable.weekFor(new Date(scheduleDay + 'T00:00:00+08:00')));
+  const defaultWeek = temporarySchedule ? 1 : currentScheduleWeek;
+  const week = selectedWeek && selectedWeek.term === scheduleTerm
+    ? clampWeek(scheduleTimetable, selectedWeek.week) : defaultWeek;
   function selectWeek(value: number) {
-    const next = clampWeek(value);
-    if (schedule) setSelectedWeek(next === currentScheduleWeek ? null : { term: schedule.jwTermCode, week: next });
+    const next = clampWeek(scheduleTimetable, value);
+    if (scheduleTerm) setSelectedWeek(next === defaultWeek ? null : { term: scheduleTerm, week: next });
+  }
+  function returnToCurrentSchedule() {
+    setSelectedWeek(null);
+    if (!demo) learning.returnToCurrentSchedule();
+  }
+  async function selectScheduleTerm(code: string) {
+    if (demo) return;
+    try {
+      if (await learning.selectScheduleTerm(code)) setSelectedWeek(null);
+    } catch (error) {
+      showSystemToast((error as Error).message);
+    }
   }
   const [simulations, setSimulations] = useState<Simulation[]>([]);
   const sequence = useRef(0);
@@ -182,6 +200,7 @@ function useLearningValue() {
   }, [learning, setHistoryFeedback]);
 
   function login(credentials: Credentials) {
+    setSelectedWeek(null);
     clearHistoryResult();
     return learning.login(credentials);
   }
@@ -202,7 +221,7 @@ function useLearningValue() {
 
   const todos = useMemo(() => data.todos.map(item => todoView(item, now)), [data.todos, now]);
   function setDemo(mode: DemoMode) {
-    setSelectedWeek(null);
+    returnToCurrentSchedule();
     setDemoMode(mode);
   }
   const actions = demo ? {
@@ -218,7 +237,8 @@ function useLearningValue() {
     refreshing: syncFeedback.refreshing, syncResult: data.message ? 'error' as const : syncFeedback.result,
     historyRefreshing: data.historyRefreshing || historyFeedback.refreshing, historySyncResult: historyFeedback.result,
   };
-  return { data, demoMode, setDemo, ...actions, reducedMotion, timetable, week, selectWeek, currentScheduleWeek, scheduleDay, syncScheduleDay, todayDate: now, todos,
+  return { data, demoMode, setDemo, ...actions, reducedMotion, timetable, scheduleTimetable, timetableForTerm, week, selectWeek, currentScheduleWeek, scheduleDay, syncScheduleDay, todayDate: now, todos,
+    loadScheduleTerms: demo ? readOnly : learning.loadScheduleTerms, selectScheduleTerm, returnToCurrentSchedule,
     schoolRemindersAvailable,
     simulations: activeSimulations, startSimulation, endSimulation };
 }

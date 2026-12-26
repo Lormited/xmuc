@@ -14,8 +14,10 @@ export function schoolWeekday(date: Date) {
 
 export type SchoolScheduleRow = { WID: string; BJDM: string; KCMC: string; JASMC: string; JSXM: string;
   XQ: number; KSJCDM: number; JSJCDM: number; KSSJ: string; JSSJ: string; ZCMC: string; JCFADM: string };
-type AcademicCalendar = { jwTermCode: string; name: string; currentWeek: number; weeks: number[]; weekAt: number };
+export type ScheduleTerm = { jwTermCode: string; name: string };
+type AcademicCalendar = ScheduleTerm & { currentWeek: number; weeks: number[]; weekAt: number };
 export type SchoolSchedule = AcademicCalendar & { rows: SchoolScheduleRow[]; qqGroups?: Record<string, string> };
+export type TemporarySchedule = ScheduleTerm & { weeks: number[]; rows: SchoolScheduleRow[] };
 function number(value: unknown) {
   const parsed = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
   if (!Number.isSafeInteger(parsed) || (parsed as number) < 1) throw Error('INVALID_SCHEDULE');
@@ -64,7 +66,7 @@ export function scheduleCacheFrom(value: unknown, scheduleAt: unknown): SchoolSc
   return { jwTermCode, name, currentWeek, weeks, weekAt, rows: parsed,
     ...(groups.length ? { qqGroups: Object.fromEntries(groups) } : {}) };
 }
-function termsFrom(value: unknown): Pick<SchoolSchedule, 'jwTermCode' | 'name'>[] {
+function termsFrom(value: unknown): ScheduleTerm[] {
   const response = value as { code?: unknown; datas?: { kfdxnxqcx?: { rows?: unknown } } } | null;
   const rows = response?.datas?.kfdxnxqcx?.rows;
   if (typeof response?.code !== 'string' || !Array.isArray(rows)) throw Error('INVALID_TERMS');
@@ -86,12 +88,24 @@ function weeksFrom(value: unknown): Pick<SchoolSchedule, 'currentWeek' | 'weeks'
   if (weeks.some(week => week < 1)) throw Error('INVALID_WEEKS');
   return { currentWeek: response.currentZc == null || response.currentZc === '' ? 0 : weekNumber(response.currentZc), weeks };
 }
+export async function readScheduleTerms(device: Pick<SchoolDevice, 'read'>, account: Account, operation?: SchoolReadOperation) {
+  return termsFrom(await device.read('jwTerms', undefined, account, undefined, operation));
+}
+
+export async function readTemporarySchedule(device: Pick<SchoolDevice, 'read'>, account: Account, term: ScheduleTerm, operation?: SchoolReadOperation): Promise<TemporarySchedule> {
+  const params = { jwTermCode: term.jwTermCode };
+  const { weeks } = weeksFrom(await device.read('jwWeek', params, account, undefined, operation));
+  if (!weeks.includes(1)) throw Error('INVALID_WEEKS');
+  const rows = scheduleRowsFrom(await device.read('jwSchedule', params, account, undefined, operation));
+  return { ...term, weeks, rows };
+}
+
 export async function readAcademicCalendar(device: Pick<SchoolDevice, 'read'>, account: Account, now = Date.now, cached: SchoolSchedule | null = null, operation?: SchoolReadOperation): Promise<AcademicCalendar> {
   const elapsedWeeks = cached ? weeksSince(schoolClock(new Date(now())), monday(schoolClock(new Date(cached.weekAt)))) : 0;
   if (cached && cached.weeks.includes(cached.currentWeek + elapsedWeeks)) {
     return cached;
   }
-  for (const candidate of termsFrom(await device.read('jwTerms', undefined, account, undefined, operation))) {
+  for (const candidate of await readScheduleTerms(device, account, operation)) {
     const week = weeksFrom(await device.read('jwWeek', { jwTermCode: candidate.jwTermCode }, account, undefined, operation));
     if (!week.weeks.includes(week.currentWeek)) continue;
     return { ...candidate, ...week, weekAt: now() };
@@ -257,8 +271,11 @@ export function coursesOnDay(courses: SchoolCourse[], schedule: SchoolSchedule |
   return courses.filter(course => classes.has(course.course_code) && ids.get(course.course_code) === String(course.id));
 }
 
-export function schoolScheduleView(data: Pick<LearningSnapshot, 'courses' | 'schedule'>, now = new Date()) {
-  const { courses, schedule } = data;
+export function schoolScheduleView(data: Pick<LearningSnapshot, 'courses'> & { schedule: SchoolSchedule | TemporarySchedule | null }, now = new Date()) {
+  const { schedule } = data;
+  const currentSchedule = schedule && 'weekAt' in schedule ? schedule : null;
+  const temporary = schedule !== null && !currentSchedule;
+  const courses = temporary ? [] : data.courses;
   const name = academicTermLabel(schedule?.jwTermCode);
   const classIds = courseIdsByClass(courses);
   const courseId = (row: SchoolScheduleRow) => classIds.get(row.BJDM) ?? 'jw:' + row.BJDM;
@@ -285,7 +302,8 @@ export function schoolScheduleView(data: Pick<LearningSnapshot, 'courses' | 'sch
     if (row.JSXM) group.teachers.add(row.JSXM);
   }
 
-  const { anchor, weekFor } = calendar(schedule, now);
+  const dateCalendar = temporary ? null : calendar(currentSchedule, now);
+  const weekFor = dateCalendar?.weekFor ?? ((_date: Date) => 1);
   const schoolDay = historyDate(now);
   const lntCourses = new Map<string, Course>();
   for (const course of courses) {
@@ -300,7 +318,7 @@ export function schoolScheduleView(data: Pick<LearningSnapshot, 'courses' | 'sch
   for (const { row, weeks, rooms, teachers } of groups.values()) {
     const id = courseId(row);
     const { color, tint } = byCourse.get(id) ?? courseColors[byCourse.size % courseColors.length];
-    const group = schedule?.qqGroups?.[row.BJDM];
+    const group = currentSchedule?.qqGroups?.[row.BJDM];
     const course = { id, title: row.KCMC, teacher: [...teachers].join('、'), room: [...rooms].join('、'), color, tint,
       ...(typeof group === 'string' ? { qqGroup: group } : {}) };
     const session = { id: row.WID + ':' + sessionIndex++, courseId: id, ...lessonSlot(row),
@@ -326,8 +344,10 @@ export function schoolScheduleView(data: Pick<LearningSnapshot, 'courses' | 'sch
     },
     weekDays(week: number, displayDay = schoolDay) {
       return Array.from({ length: 7 }, (_, day) => {
-        const date = new Date(anchor); date.setUTCDate(date.getUTCDate() + (week - (schedule?.currentWeek ?? 1)) * 7 + day);
-        return { label: ['一', '二', '三', '四', '五', '六', '日'][day], date: date.getUTCDate(), month: date.getUTCMonth() + 1, today: date.toISOString().slice(0, 10) === displayDay };
+        const label = ['一', '二', '三', '四', '五', '六', '日'][day];
+        if (!dateCalendar) return { label, today: false };
+        const date = new Date(dateCalendar.anchor); date.setUTCDate(date.getUTCDate() + (week - (currentSchedule?.currentWeek ?? 1)) * 7 + day);
+        return { label, date: date.getUTCDate(), month: date.getUTCMonth() + 1, today: date.toISOString().slice(0, 10) === displayDay };
       });
     },
   };

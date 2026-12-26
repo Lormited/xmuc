@@ -226,3 +226,41 @@ test('class reminders merge contiguous sections before excluding classes that ha
   assert.deepEqual(scheduleModule.classReminderPlan(42, current, 10, local(7, 55)).map(item => item.at), [local(7, 50), local(14, 20)]);
   assert.deepEqual(scheduleModule.classReminderPlan(42, current, 10, local(8, 30)).map(item => item.at), [local(14, 20)]);
 });
+
+test('open terms sort by code and temporary schedules read weeks and whole arrangements without groups or dates', async () => {
+  const account = { lntId: 42, studentNumber: '001234', name: '测试同学' };
+  const calls = [];
+  const device = { read: async (action, params, owner) => {
+    assert.equal(owner, account);
+    calls.push([action, params]);
+    if (action === 'jwTerms') return { code: '0', datas: { kfdxnxqcx: { rows: [
+      { XNXQDM: '20252', XNXQDM_DISPLAY: '2025-2026第2学期' },
+      { XNXQDM: '20261', XNXQDM_DISPLAY: '2026-2027第1学期' },
+      { XNXQDM: '20253', XNXQDM_DISPLAY: '2025-2026第3学期' },
+    ] } } };
+    if (action === 'jwWeek') return { success: true, currentZc: '1', zcList: [{ ZC: '1' }, { ZC: '2' }, { ZC: '3' }] };
+    assert.equal(action, 'jwSchedule');
+    return { success: true, pkjgList: [
+      { ...row, KCMC: '历史课程', ZCMC: '1-3周', JSXM: '旧教师' },
+      { ...row, WID: 'conflict', BJDM: 'other', KCMC: '冲突课程', ZCMC: '1周', JASMC: '其他教室' },
+    ] };
+  } };
+  const terms = await scheduleModule.readScheduleTerms(device, account);
+  assert.deepEqual(terms.map(term => term.jwTermCode), ['20261', '20253', '20252']);
+  const temporary = await scheduleModule.readTemporarySchedule(device, account, terms[1]);
+  assert.deepEqual(calls, [['jwTerms', undefined], ['jwWeek', { jwTermCode: '20253' }], ['jwSchedule', { jwTermCode: '20253' }]]);
+  const view = scheduleModule.schoolScheduleView({ courses, schedule: temporary }, new Date(at));
+  assert.equal(view.currentWeek, 1);
+  assert.equal(view.weeks, 3);
+  assert.deepEqual(view.weekDays(1)[0], { label: '一', today: false });
+  assert.equal(view.name, '2025-2026学年 第3学期');
+  const group = groupSessions(view.sessionsForWeek(1))[0];
+  assert.equal(group.sessions.length, 2);
+  const [first, second] = group.sessions;
+  assert.equal(first.courseId, 'jw:001-A');
+  assert.equal(view.courseFor(first.courseId).teacher, '旧教师');
+  assert.equal(view.courseFor(second.courseId, second).room, '其他教室');
+  assert.equal(view.courseArrangements(first.courseId)[0].room, row.JASMC);
+  assert.deepEqual(view.sessionsForWeek(2).map(item => item.courseId), ['jw:001-A']);
+  assert.equal(view.courseFor('3'), undefined);
+});

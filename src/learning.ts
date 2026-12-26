@@ -1,5 +1,5 @@
 import { decodeHTMLStrict } from 'entities';
-import { coursesOnDay, readAcademicCalendar, readSchedule, scheduleCacheFrom, type SchoolSchedule } from './schedule.ts';
+import { coursesOnDay, readAcademicCalendar, readSchedule, readScheduleTerms, readTemporarySchedule, scheduleCacheFrom, type SchoolSchedule, type ScheduleTerm, type TemporarySchedule } from './schedule.ts';
 import { rollcallsFrom, type AttendanceReceipt, type CompletedAttendance } from './attendance.ts';
 import { fullTodoDeadline, historyDate, methodLabel, relativeTodoDeadline, schoolClock, sessionTime, type HistoryItem, type Rollcall, type Session, type TodayAttendance } from './learning-model.ts';
 import { isPosition, type Position } from './location-attendance.ts';
@@ -63,6 +63,7 @@ type LearningData = {
 };
 type SavedLearning = LearningData & { version: 1; account: Account };
 export type LearningSnapshot = LearningData & GlobalSettings & {
+  scheduleTerms: ScheduleTerm[] | null; temporarySchedule: TemporarySchedule | null; scheduleTermLoading: boolean;
   accounts: Account[]; account: Account | null; pendingAttendance: CompletedAttendance;
   exams: ExamCache | null; examRefreshing: boolean; examMessage: string | null;
   historyRefreshing: boolean; historyMessage: string | null;
@@ -366,7 +367,8 @@ const reminderCleanupFailure = '账号提醒清理失败，请重试';
 const attendanceSaveFailure = '签到结果已收到，但本机保存失败，请刷新核对';
 
 export function createLearning(device: SchoolDevice, now = Date.now, pollingRollcalls = (_account: Account) => false, stopReminders = async (_accountId: number) => {}, settleReminderAccount = async (_target?: number | null | number[]) => {}) {
-  const empty = { account: null, todos: [], todosAt: null, term: null, courses: [], coursesAt: null, schedule: null, scheduleAt: null, exams: null, examRefreshing: false, examMessage: null, history: [], historyAt: null, historyRefreshing: false, historyMessage: null, homeRefreshAt: null, rollcalls: [], rollcallsAt: null, attendance: {}, pendingAttendance: {}, authenticated: false, ready: true, refreshing: false, loggingIn: false, loginProgress: null, message: null, metadataRestoreFailed: false, reminderCleanupFailed: false };
+  const emptyTermBrowse = { scheduleTerms: null, temporarySchedule: null, scheduleTermLoading: false };
+  const empty = { ...emptyTermBrowse, account: null, todos: [], todosAt: null, term: null, courses: [], coursesAt: null, schedule: null, scheduleAt: null, exams: null, examRefreshing: false, examMessage: null, history: [], historyAt: null, historyRefreshing: false, historyMessage: null, homeRefreshAt: null, rollcalls: [], rollcallsAt: null, attendance: {}, pendingAttendance: {}, authenticated: false, ready: true, refreshing: false, loggingIn: false, loginProgress: null, message: null, metadataRestoreFailed: false, reminderCleanupFailed: false };
   let state: LearningSnapshot = { ...empty, ...defaultSettings(), accounts: [], ready: false };
   const listeners = new Set<() => void>();
   const publish = (patch: Partial<LearningSnapshot>) => {
@@ -388,6 +390,8 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
     owner: number;
     task: Promise<{ calendar: Awaited<ReturnType<typeof readAcademicCalendar>>; renewed?: boolean }>;
   } | null = null;
+  let termsTask: Promise<boolean> | null = null;
+  let temporaryRequest: AbortController | null = null;
   let restoring: Promise<boolean> | null = null;
   let initialLogin: Promise<boolean> | null = null;
   let accountChange: 'current' | 'others' | null = null;
@@ -580,6 +584,67 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
     if (renewed) operation.renewed = true;
     return calendar;
   }
+  function resetTermBrowse() {
+    termsTask = null;
+    temporaryRequest?.abort();
+    temporaryRequest = null;
+  }
+
+  function loadScheduleTerms(): Promise<boolean> {
+    const { account, authenticated, loggingIn, scheduleTerms } = state;
+    if (!account || !authenticated || loggingIn) return Promise.resolve(false);
+    if (scheduleTerms) return Promise.resolve(true);
+    if (termsTask) return termsTask;
+    const owner = identity;
+    const task = readScheduleTerms(device, account)
+      .then(terms => {
+        if (identity !== owner) return false;
+        publish({ scheduleTerms: terms });
+        return true;
+      })
+      .catch(error => {
+        if (identity === owner) void logRuntime('jw-timetable', 'failed', error);
+        return false;
+      })
+      .finally(() => { if (termsTask === task) termsTask = null; });
+    return termsTask = task;
+  }
+
+  function returnToCurrentSchedule() {
+    temporaryRequest?.abort();
+    temporaryRequest = null;
+    if (state.temporarySchedule || state.scheduleTermLoading) publish({ temporarySchedule: null, scheduleTermLoading: false });
+  }
+
+  async function selectScheduleTerm(code: string): Promise<boolean> {
+    const { account, authenticated, loggingIn, schedule, scheduleTerms } = state;
+    if (!account || loggingIn) return false;
+    if (code === schedule?.jwTermCode) {
+      returnToCurrentSchedule();
+      return true;
+    }
+    const term = scheduleTerms?.find(item => item.jwTermCode === code);
+    if (!authenticated || !term) return false;
+    temporaryRequest?.abort();
+    const request = temporaryRequest = new AbortController();
+    publish({ scheduleTermLoading: true });
+    try {
+      const temporarySchedule = await readTemporarySchedule(device, account, term, { signal: request.signal });
+      if (temporaryRequest !== request) return false;
+      publish({ temporarySchedule, scheduleTermLoading: false });
+      return true;
+    } catch (error) {
+      if (temporaryRequest !== request) return false;
+      void logRuntime('jw-timetable', 'failed', error);
+      throw Error(failureLabel({ kind: 'schedule', error }));
+    } finally {
+      if (temporaryRequest === request) {
+        temporaryRequest = null;
+        if (state.scheduleTermLoading) publish({ scheduleTermLoading: false });
+      }
+    }
+  }
+
   function update(credentials?: Credentials): Promise<boolean> {
     const login = !!credentials;
     if (accountChange === 'current' || (login && accountChange === 'others')) return Promise.resolve(false);
@@ -589,7 +654,7 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
       const version = identity;
       return historyOperation.then(() => version === identity && update());
     }
-    if (login) { identity++; submissions.clear(); historyOperation = null; examOperation = null; }
+    if (login) { identity++; resetTermBrowse(); submissions.clear(); historyOperation = null; examOperation = null; }
     const version = ++generation;
     const loginIdentity = identity;
     const started = Date.now();
@@ -597,7 +662,7 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
     let diagnosticError: unknown;
     const includeSchedule = login || state.refreshSchedule;
     const progress = (loginProgress: string) => { if (login && current(version)) publish({ loginProgress }); };
-    publish({ loggingIn: login, refreshing: !login, message: null, ...(login ? { attendance: completed(), pendingAttendance: {}, examRefreshing: false, historyRefreshing: false, historyMessage: null } : { homeRefreshAt: refreshAt }) });
+    publish({ loggingIn: login, refreshing: !login, message: null, ...(login ? { ...emptyTermBrowse, attendance: completed(), pendingAttendance: {}, examRefreshing: false, historyRefreshing: false, historyMessage: null } : { homeRefreshAt: refreshAt }) });
     const previous = state;
     const active = { task: null! as Promise<boolean>, historySaved: false };
     let remindersClean = true;
@@ -1005,8 +1070,8 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
     const failure = '账号操作失败，请重试';
     accountChange = changingSelected ? 'current' : 'others';
     if (changingSelected) {
-      generation++; identity++; submissions.clear(); operation = null; historyOperation = null; examOperation = null; restoring = null;
-      publish({ refreshing: false, historyRefreshing: false, examRefreshing: false, loggingIn: true });
+      generation++; identity++; resetTermBrowse(); submissions.clear(); operation = null; historyOperation = null; examOperation = null; restoring = null;
+      publish({ ...emptyTermBrowse, refreshing: false, historyRefreshing: false, examRefreshing: false, loggingIn: true });
     }
     try {
       let cleanupFailed;
@@ -1088,6 +1153,9 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
     refresh: () => update(),
     refreshHistory,
     refreshExams,
+    loadScheduleTerms,
+    selectScheduleTerm,
+    returnToCurrentSchedule,
     setSettings,
     selectAccount: (id: number) => changeAccount(id),
     submitNumber(id: string, numberCode: string): Promise<AttendanceReceipt> {

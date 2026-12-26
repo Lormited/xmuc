@@ -2100,3 +2100,108 @@ test('考试刷新超时时提示连接超时并保留考试缓存', async () =>
   assert.equal(await f.learning.refreshExams(), false);
   assert.equal(f.learning.getSnapshot().examMessage, '连接超时');
 });
+
+test('temporary terms are repeatable, stay through ordinary refresh, and never change saved daily data', async () => {
+  const f = fixture();
+  assert.equal(await f.learning.login(credentials), true);
+  const { learning } = f;
+  const current = learning.getSnapshot();
+  const before = f.stored();
+  const read = f.device.read;
+  const calls = [];
+  let revision = 0;
+  f.device.read = async (action, params, owner) => {
+    calls.push([action, params]);
+    if (action === 'jwTerms') return { code: '0', datas: { kfdxnxqcx: { rows: [
+      { XNXQDM: '20253', XNXQDM_DISPLAY: '2025-2026第3学期' }, ...terms.datas.kfdxnxqcx.rows,
+      { XNXQDM: '20252', XNXQDM_DISPLAY: '2025-2026第2学期' },
+    ] } } };
+    if (params?.jwTermCode === '20253' || params?.jwTermCode === '20252') {
+      assert.equal(owner.lntId, boundAccount.lntId);
+      if (action === 'jwWeek') return { success: true, currentZc: '1', zcList: [{ ZC: '1' }, { ZC: '2' }] };
+      assert.equal(action, 'jwSchedule');
+      return { success: true, pkjgList: [{ ...scheduleRow, KCMC: `旧课${++revision}`, ZCMC: '1-2周' }] };
+    }
+    return read(action, params, owner);
+  };
+  assert.equal(await learning.loadScheduleTerms(), true);
+  assert.equal(await learning.loadScheduleTerms(), true);
+  assert.deepEqual(learning.getSnapshot().scheduleTerms.map(term => term.jwTermCode), ['20261', '20253', '20252']);
+  assert.equal(await learning.selectScheduleTerm('20253'), true);
+  assert.equal(await learning.selectScheduleTerm('20253'), true);
+  assert.deepEqual(calls, [['jwTerms', undefined], ['jwWeek', { jwTermCode: '20253' }], ['jwSchedule', { jwTermCode: '20253' }], ['jwWeek', { jwTermCode: '20253' }], ['jwSchedule', { jwTermCode: '20253' }]]);
+  assert.equal(learning.getSnapshot().temporarySchedule.rows[0].KCMC, '旧课2');
+  assert.equal(learning.getSnapshot().schedule, current.schedule);
+  assert.equal(learning.getSnapshot().exams, current.exams);
+  assert.equal(learning.getSnapshot().history, current.history);
+  assert.equal(f.stored(), before);
+  calls.length = 0;
+  assert.equal(await learning.refresh(), true);
+  assert.ok(!calls.some(([action]) => action.startsWith('jw')));
+  assert.equal(learning.getSnapshot().temporarySchedule.jwTermCode, '20253');
+  assert.deepEqual(JSON.parse(f.stored()).schedule, current.schedule);
+  await learning.setSettings({ refreshSchedule: true });
+  calls.length = 0;
+  assert.equal(await learning.refresh(), true);
+  assert.ok(calls.some(([action, params]) => action === 'jwSchedule' && params.jwTermCode === '20261'));
+  assert.equal(learning.getSnapshot().temporarySchedule.jwTermCode, '20253');
+  assert.equal(JSON.parse(f.stored()).temporarySchedule, undefined);
+  const restored = fixture(f.stored());
+  await restored.learning.restore();
+  assert.equal(restored.learning.getSnapshot().temporarySchedule, null);
+  assert.equal(restored.learning.getSnapshot().scheduleTerms, null);
+  calls.length = 0;
+  assert.equal(await learning.selectScheduleTerm('20261'), true);
+  assert.equal(learning.getSnapshot().temporarySchedule, null);
+  assert.deepEqual(calls, []);
+  await learning.selectScheduleTerm('20252');
+  assert.equal(learning.getSnapshot().temporarySchedule.jwTermCode, '20252');
+  learning.returnToCurrentSchedule();
+  assert.equal(learning.getSnapshot().temporarySchedule, null);
+  assert.deepEqual(calls, [['jwWeek', { jwTermCode: '20252' }], ['jwSchedule', { jwTermCode: '20252' }]]);
+});
+
+test('a cancelled temporary request cannot restore an old account or a discarded term', async () => {
+  const f = fixture(), { learning } = f;
+  const other = { lntId: 43, studentNumber: '001235', name: '另一同学' };
+  assert.equal(await learning.login(credentials), true);
+  f.loginAs(other);
+  assert.equal(await learning.login(credentials), true);
+  const read = f.device.read;
+  let gate, started;
+  f.device.read = async (action, params, owner) => {
+    if (action === 'jwTerms') return { code: '0', datas: { kfdxnxqcx: { rows: [
+      { XNXQDM: '20253', XNXQDM_DISPLAY: '2025-2026第3学期' }, ...terms.datas.kfdxnxqcx.rows,
+    ] } } };
+    if (params?.jwTermCode === '20253') {
+      if (action === 'jwWeek') return { success: true, currentZc: '1', zcList: [{ ZC: '1' }] };
+      if (gate) { started.resolve(); await gate.promise; }
+      return { success: true, pkjgList: [{ ...scheduleRow, KCMC: `旧课${owner.lntId}` }] };
+    }
+    return read(action, params, owner);
+  };
+  await learning.loadScheduleTerms();
+  assert.equal(await learning.selectScheduleTerm('20253'), true);
+  assert.equal(learning.getSnapshot().temporarySchedule.rows[0].KCMC, '旧课43');
+  for (const endBrowse of [() => learning.returnToCurrentSchedule(), () => learning.selectAccount(42)]) {
+    gate = deferred(); started = deferred();
+    const pending = learning.selectScheduleTerm('20253');
+    await started.promise;
+    await endBrowse();
+    gate.resolve();
+    assert.equal(await pending, false);
+    assert.equal(learning.getSnapshot().temporarySchedule, null);
+    assert.equal(learning.getSnapshot().scheduleTermLoading, false);
+  }
+  assert.equal(learning.getSnapshot().account.lntId, 42);
+  assert.equal(learning.getSnapshot().scheduleTerms, null);
+  await learning.refresh();
+  gate = null;
+  await learning.loadScheduleTerms();
+  assert.equal(await learning.selectScheduleTerm('20253'), true);
+  assert.equal(learning.getSnapshot().temporarySchedule.rows[0].KCMC, '旧课42');
+  assert.equal(await learning.logout([42]), true);
+  assert.equal(learning.getSnapshot().account.lntId, 43);
+  assert.equal(learning.getSnapshot().temporarySchedule, null);
+  assert.equal(learning.getSnapshot().scheduleTerms, null);
+});

@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react';
-import { AppState, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, StyleSheet, Text, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { useLearning } from '@/learning-context';
 import { groupSessions, type Course, type Session, type SessionGroup } from '@/learning-model';
@@ -9,26 +9,32 @@ import { SwipePages } from '@/swipe-pages';
 
 const ROW = 68;
 export default function Schedule() {
-  const { data, week, selectWeek, timetable, currentScheduleWeek, syncScheduleDay } = useLearning();
+  const { data, demo, week, selectWeek, scheduleTimetable: timetable, currentScheduleWeek, syncScheduleDay, returnToCurrentSchedule } = useLearning();
+  const temporaryTerm = data.temporarySchedule?.jwTermCode;
+  const title = '第 ' + week + ' 周' + (temporaryTerm ? ' · ' + timetable.name : '');
   useFocusEffect(useCallback(() => {
     syncScheduleDay();
     const subscription = AppState.addEventListener('change', status => { if (status === 'active') syncScheduleDay(); });
     return () => subscription.remove();
   }, [syncScheduleDay]));
-  return <Screen tab scroll={false} resource="jw" allowRefresh={false} headerGap={6} title={'第 ' + week + ' 周'}
-    headerAction={data.account && week !== currentScheduleWeek && <Tap haptic label="回到当前周" onPress={() => selectWeek(currentScheduleWeek)} style={[s.iconButton, { backgroundColor: 'transparent' }]}><Icon name="today-outline" size={23} /></Tap>}
+  const grid = <SwipePages key={`${data.account?.lntId}:${temporaryTerm ?? data.schedule?.jwTermCode}`} index={week} min={timetable.minWeek} max={timetable.weeks} onChange={selectWeek}>{week => <WeekGrid week={week} />}</SwipePages>;
+  return <Screen tab scroll={false} resource="jw" allowRefresh={false} headerGap={6} title={title}
+    headerAction={data.account && <View style={s.inline}>
+      {(temporaryTerm || week !== currentScheduleWeek || data.scheduleTermLoading) && <Tap haptic label="回到当前周" onPress={returnToCurrentSchedule} style={[s.iconButton, { backgroundColor: 'transparent' }]}><Icon name="today-outline" size={23} /></Tap>}
+      {!demo && data.authenticated && <Tap haptic label="选择学期" onPress={() => router.push('/schedule-terms')} style={[s.iconButton, { backgroundColor: 'transparent' }]}><Icon name="calendar-outline" size={23} /></Tap>}
+    </View>}
     titleProps={{
-    accessibilityRole: 'adjustable', accessibilityLabel: '课表，第' + week + '周', accessibilityValue: { min: timetable.minWeek, max: timetable.weeks, now: week, text: '第' + week + '周' },
+    accessibilityRole: 'adjustable', accessibilityLabel: '课表，' + title, accessibilityValue: { min: timetable.minWeek, max: timetable.weeks, now: week, text: title },
     accessibilityActions: [{ name: 'increment', label: '下一周' }, { name: 'decrement', label: '上一周' }],
     onAccessibilityAction: event => selectWeek(week + (event.nativeEvent.actionName === 'increment' ? 1 : -1)),
   }}>
-    <ResourceBlock resource="jw">
-      <SwipePages index={week} min={timetable.minWeek} max={timetable.weeks} onChange={selectWeek}>{week => <WeekGrid week={week} />}</SwipePages>
-    </ResourceBlock>
+    {data.scheduleTermLoading && <View style={[s.inline, { justifyContent: 'center', marginBottom: 6 }]}><ActivityIndicator color={c.accent} /><Text accessibilityLiveRegion="polite" style={s.small}>正在加载学期课表</Text></View>}
+    {temporaryTerm ? grid : <ResourceBlock resource="jw">{grid}</ResourceBlock>}
   </Screen>;
 }
 function WeekGrid({ week }: { week: number }) {
-  const { data, timetable, scheduleDay } = useLearning();
+  const { data, scheduleTimetable: timetable, scheduleDay } = useLearning();
+  const term = data.temporarySchedule?.jwTermCode;
   const periods = timetable.periods;
   const days = timetable.weekDays(week, scheduleDay).slice(0, data.showWeekends ? 7 : 5);
   const groupsByDay = useMemo(() => {
@@ -41,7 +47,7 @@ function WeekGrid({ week }: { week: number }) {
           <View style={{ width: 36 }} />
           {days.map((day, index) => <View key={index} style={t.day}>
             <View accessibilityLabel={day.today ? '今天，周' + day.label + '，' + day.month + '月' + day.date + '日' : undefined} accessible={day.today} style={t.dateCell}>
-              <Text style={[t.dayText, day.today && t.todayText]}>周{day.label}</Text><Text style={[t.dayText, day.today && t.todayText]}>{String(day.month).padStart(2, '0')}/{String(day.date).padStart(2, '0')}</Text>
+              <Text style={[t.dayText, day.today && t.todayText]}>周{day.label}</Text>{day.month !== undefined && <Text style={[t.dayText, day.today && t.todayText]}>{String(day.month).padStart(2, '0')}/{String(day.date).padStart(2, '0')}</Text>}
               {day.today && <View style={t.todayLine} />}
             </View>
           </View>)}
@@ -62,8 +68,8 @@ function WeekGrid({ week }: { week: number }) {
               const depth = Math.min(count - 1, 2);
               return <Tap haptic key={first.id} label={count > 1 ? '周' + days[day].label + '，第' + (group.start + 1) + '至' + group.end + '节，' + count + '门课程重叠，查看全部' : course.title + '，周' + days[day].label + '，第' + (first.start + 1) + '至' + (first.start + first.length) + '节'}
                 onPress={() => router.push(count > 1
-                  ? { pathname: '/conflicts', params: { session: first.id, week } }
-                  : { pathname: '/course', params: { id: course.id } })}
+                  ? { pathname: '/conflicts', params: { session: first.id, week, ...(term ? { term } : {}) } }
+                  : { pathname: '/course', params: { id: course.id, ...(term ? { term } : {}) } })}
                 style={{ position: 'absolute', top: group.start * ROW + 3, height: (group.end - group.start) * ROW - 6, left: 2, right: 2 }}>
                 {folded ? <ConflictCourses lessons={lessons} showRooms={!data.showWeekends} /> : <>
                   {lessons.slice(1).reverse().map(({ session, course }, index, layers) => <View key={session.id} pointerEvents="none" style={[t.course, { backgroundColor: course.tint, top: (layers.length - index) * 6, left: (layers.length - index) * 5 }]} />)}

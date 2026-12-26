@@ -49,6 +49,7 @@ function Navigation() {
         <Stack.Screen name="simulation-settings" options={contentSheetOptions} />
       </Stack.Protected>
       <Stack.Screen name="conflicts" options={contentSheetOptions} />
+      <Stack.Screen name="schedule-terms" options={contentSheetOptions} />
     </Stack>
   </View>;
 }

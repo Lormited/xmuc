@@ -2106,7 +2106,7 @@ function pages(f, { development = true, reminders = null } = {}) {
     AppState: { currentState: 'active', addEventListener(_event, listener) {
     todoClock.listeners.add(listener);
     return { remove() { todoClock.listeners.delete(listener); } };
-  } }, Platform: { OS: 'android' }, View: 'View', Text: 'Text', Image: 'Image', ScrollView: 'ScrollView', Switch: 'Switch', TextInput: 'TextInput', Pressable: 'Pressable',
+  } }, Platform: { OS: 'android' }, View: 'View', Text: 'Text', Image: 'Image', ActivityIndicator: 'ActivityIndicator', ScrollView: 'ScrollView', Switch: 'Switch', TextInput: 'TextInput', Pressable: 'Pressable',
     AccessibilityInfo: { isReduceMotionEnabled: async () => false, addEventListener: () => ({ remove() {} }) },
     StyleSheet: { create: value => value }, useWindowDimensions: () => ({ width: 400, height: f.windowHeight ?? 800 }) };
   const systemToast = loadPage('../src/system-toast.ts', { 'react-native': native });
@@ -2248,6 +2248,7 @@ function pages(f, { development = true, reminders = null } = {}) {
     'expo-router': { router, useFocusEffect: callback => scheduleFocusEffects.push(callback) }, '@/swipe-pages': { SwipePages: 'SwipePages' } });
   function renderSchedule() { scheduleFocusEffects.length = 0; return schedulePage.default(); }
   const conflictsPage = loadPage('../app/conflicts.tsx', { ...pageMocks, 'expo-router': { router, useLocalSearchParams: () => params } });
+  const scheduleTermsPage = loadPage('../app/schedule-terms.tsx', pageMocks);
   function expand(node, renderedUi = []) {
     if (!React.isValidElement(node)) return node;
     if (typeof node.type === 'function' && (renderedUi.includes(node.type) || !Object.values(ui).includes(node.type))) {
@@ -2321,13 +2322,14 @@ function pages(f, { development = true, reminders = null } = {}) {
     lab() { cursor = 160; return labPage.default(); },
     simulationSheet() { cursor = 165; return simulationPage.default(); },
     courseList: (preview = false) => courseList.CourseList({ preview }),
-    courseDetail: (id, session, week) => { cursor = 76; Object.assign(params, { id, session, week }); return courseDetail.default(); },
+    courseDetail: (id, session, week, term) => { cursor = 76; Object.assign(params, { id, session, week, term }); return courseDetail.default(); },
     todoDetail: (id, accountId) => { cursor = 70; Object.assign(params, { id, accountId }); return todoDetails.default(); },
     today: () => renderToday(),
     schedulePage: renderSchedule,
+    scheduleTerms() { cursor = 260; return scheduleTermsPage.default(); },
     focusSchedule() { const cleanups = scheduleFocusEffects.map(effect => effect()); return () => cleanups.forEach(cleanup => cleanup?.()); },
     weekGrid: week => { const page = renderSchedule(); const pager = find(page, props => typeof props?.children === 'function'); return expand(pager.props.children(week)); },
-    conflicts: (session, week) => { Object.assign(params, { session, week }); return conflictsPage.default(); },
+    conflicts: (session, week, term) => { Object.assign(params, { session, week, term }); return conflictsPage.default(); },
     render() { cursor = 0; effectIndex = 0; context = learningContext.LearningProvider({ children: null }).props.value; return context; },
     refreshButton(page = 'today') { return find(screen(page), props => props?.label?.includes('同步')); },
     attendanceEntry(title) {
@@ -3270,19 +3272,20 @@ test('school timetable reaches today, selected weeks and conflict details throug
   assert.doesNotMatch(otherDetail, /学校教室 101|西部片区2号楼|打开 QQ 群名片/);
   assert.match(otherDetail, /课程群号.*群号待定，联系 123456789 或 ９８７６５４３２１/);
   const pagerFor = page => app.find(page, props => typeof props?.children === 'function');
-  assert.equal(app.schedulePage().props.headerAction, false);
+  const returnToCurrent = () => app.find(app.schedulePage().props.headerAction, props => props?.label === '回到当前周');
+  assert.equal(returnToCurrent(), undefined);
   pagerFor(app.schedulePage()).props.onChange(9); context = app.render();
   assert.equal(context.week, 9);
   assert.deepEqual(context.timetable.sessionsForWeek(9), []);
   assert.equal(JSON.stringify(app.courseDetail('3', undefined, 9)), details);
   const emptyGrid = app.weekGrid(9); assert.match(JSON.stringify(emptyGrid), /08:00/);
   assert.equal(app.find(emptyGrid, props => props?.label?.includes('课程重叠')), undefined);
-  const returnButton = app.schedulePage().props.headerAction;
+  const returnButton = returnToCurrent();
   assert.equal(returnButton.props.label, '回到当前周');
   returnButton.props.onPress(); context = app.render();
   assert.equal(context.week, 8);
   assert.equal(pagerFor(app.schedulePage()).props.index, 8);
-  assert.equal(app.schedulePage().props.headerAction, false);
+  assert.equal(returnToCurrent(), undefined);
   pagerFor(app.schedulePage()).props.onChange(7); context = app.render();
   const requestCount = f.calls.length;
   const previousToday = context.todayDate, previousTimetable = context.timetable;
@@ -3296,9 +3299,9 @@ test('school timetable reaches today, selected weeks and conflict details throug
   context = app.render();
   assert.strictEqual(context.timetable, previousTimetable);
   assert.equal(context.week, 7, 'returning to the tab preserves a manually selected week');
-  app.schedulePage().props.headerAction.props.onPress(); context = app.render();
+  returnToCurrent().props.onPress(); context = app.render();
   assert.equal(context.week, 9, 'returning to the current week uses the actual date even without refresh');
-  assert.equal(app.schedulePage().props.headerAction, false);
+  assert.equal(returnToCurrent(), undefined);
   assert.ok(app.find(app.weekGrid(9), props => props?.accessibilityLabel === '今天，周一，11月23日'));
   app.todoClock.now += 7 * 86_400_000;
   updates = app.stateUpdates;
@@ -3307,7 +3310,7 @@ test('school timetable reaches today, selected weeks and conflict details throug
   context = app.render();
   assert.strictEqual(context.timetable, previousTimetable);
   assert.equal(context.week, 10, 'foreground return follows the school calendar after clearing manual selection');
-  assert.equal(app.schedulePage().props.headerAction, false);
+  assert.equal(returnToCurrent(), undefined);
   assert.strictEqual(context.todayDate, previousToday);
   assert.equal(f.calls.length, requestCount, 'calendar changes do not refresh school data');
   unfocus();
@@ -5486,4 +5489,99 @@ test('API 教务独立登录，畅课的统一认证 Cookie 不进入教务请�
   assert.equal(lnt.getCookieStringSync(casLogin), 'route=fixture');
   assert.equal(jw.getCookieStringSync(casLogin), 'CASTGC=fixture-jw');
   assert.equal(requestCookie(f.calls.find(call => call.url === jwFormUrl)), '');
+});
+
+test('temporary timetable sheet navigates to the selected term, retains its week, and returns to the cached current term', async () => {
+  const morning = Date.parse('2026-11-16T07:30:00+08:00');
+  const row = { WID: 'row', BJDM: '001-A', KCMC: '当前课程', JASMC: '当前教室', JSXM: '当前教师', XQ: 1, KSJCDM: 1, JSJCDM: 2, KSSJ: '0800', JSSJ: '0940', ZCMC: '8周', JCFADM: 'a' };
+  const schedule = { jwTermCode: '20261', name: '当前学期', currentWeek: 8, weeks: academicWeeks.zcList.map(item => item.ZC),
+    weekAt: morning, rows: [row], qqGroups: { '001-A': 'QQ:123456789' } };
+  const f = await boundFixture(learningFixture({ schedule, scheduleAt: morning }));
+  await f.learning.restore();
+  const app = pages(f);
+  app.todoClock.now = morning;
+  let revision = 0;
+  f.handler = async (url, options) => {
+    if (url.includes('kfdxnxqcx')) return response(url, { code: '0', datas: { kfdxnxqcx: { rows: [
+      { XNXQDM: '20252', XNXQDM_DISPLAY: '2025-2026第2学期' }, ...academicTerms.datas.kfdxnxqcx.rows,
+      { XNXQDM: '20253', XNXQDM_DISPLAY: '2025-2026第3学期' },
+    ] } } });
+    if (url.includes('getZcxx.do') && url.includes('XNXQDM=20253')) return response(url, { success: true, currentZc: '1', zcList: [{ ZC: '1' }, { ZC: '2' }, { ZC: '3' }] });
+    if (url.includes('queryXspkjg.do') && options.body === 'XNXQDM=20253') return response(url, { success: true, pkjgList: [
+      { ...row, KCMC: '旧课程' + ++revision, JSXM: '历史教师', JASMC: '历史教室', ZCMC: '1-3周' },
+      { ...row, WID: 'other', BJDM: 'other', KCMC: '旧冲突课', JSXM: '另一教师', JASMC: '另一教室', ZCMC: '1周' },
+      { ...row, WID: 'weekend', XQ: 7, KCMC: '旧课程' + revision, JSXM: '历史教师', JASMC: '周末教室', ZCMC: '2周' },
+    ] });
+  };
+  let context = app.render();
+  const current = context.data.schedule;
+  const start = f.calls.length;
+  const termButton = () => app.find(app.schedulePage().props.headerAction, props => props?.label === '选择学期');
+  const pick = code => app.find(app.scheduleTerms(), props => props?.label === model.academicTermLabel(code));
+  termButton().props.onPress();
+  assert.equal(app.navigations.at(-1)[1], '/schedule-terms');
+  app.scheduleTerms();
+  app.runStartupEffects();
+  await f.learning.loadScheduleTerms();
+  await f.learning.refresh();
+  context = app.render();
+  const sheet = app.scheduleTerms();
+  assert.deepEqual(Array.from(sheet.props.children[0], item => item.props.label), ['2026-2027学年 第1学期', '2025-2026学年 第3学期', '2025-2026学年 第2学期']);
+  assert.equal(pick('20261').props.accessibilityState.checked, true);
+  assert.equal(pick('20253').props.accessibilityState.checked, false);
+  pick('20253').props.onPress();
+  await tick();
+  context = app.render();
+  assert.equal(app.navigations.at(-1)[0], 'back');
+  assert.equal(context.week, 1);
+  assert.match(app.schedulePage().props.title, /第 1 周.*2025-2026学年 第3学期/);
+  assert.doesNotMatch(JSON.stringify(app.weekGrid(1)), /今天，周|11月16日/);
+  assert.equal(context.data.schedule, current);
+  assert.match(JSON.stringify(app.today()), /当前课程/);
+  assert.match(JSON.stringify(app.courseDetail('3')), /当前教师.*课程群号/);
+  const conflict = app.find(app.weekGrid(1), props => props?.label?.includes('2门课程重叠'));
+  conflict.props.onPress();
+  const route = app.navigations.at(-1)[1];
+  assert.equal(route.params.term, '20253');
+  const conflicts = app.conflicts(route.params.session, route.params.week, route.params.term);
+  const selected = app.find(conflicts, props => props?.label === '查看旧课程1课程详情');
+  selected.props.onPress();
+  const detailRoute = app.navigations.at(-1)[1];
+  assert.equal(detailRoute.params.term, '20253');
+  const detail = JSON.stringify(app.courseDetail(detailRoute.params.id, undefined, undefined, detailRoute.params.term));
+  assert.match(detail, /历史教师.*2025-2026学年 第3学期.*历史教室.*1-3周/);
+  assert.match(detail, /周末教室/);
+  assert.doesNotMatch(detail, /课程群号|当前教师/);
+  const pager = () => app.find(app.schedulePage(), props => typeof props?.children === 'function');
+  pager().props.onChange(2);
+  assert.equal(app.render().week, 2);
+  assert.equal(app.find(app.weekGrid(2), props => props?.label?.includes('周日，第')), undefined);
+  await context.setSettings({ showWeekends: true });
+  context = app.render();
+  assert.ok(app.find(app.weekGrid(2), props => props?.label?.includes('周日，第')));
+  await context.refresh();
+  context = app.render();
+  assert.equal(context.week, 2);
+  assert.equal(context.data.temporarySchedule.jwTermCode, '20253');
+  assert.equal(pick('20253').props.accessibilityState.checked, true);
+  pick('20253').props.onPress();
+  await tick();
+  assert.equal(app.render().week, 1);
+  assert.equal(app.render().data.temporarySchedule.rows[0].KCMC, '旧课程2');
+  pick('20261').props.onPress();
+  await tick();
+  context = app.render();
+  assert.equal(context.week, 8);
+  assert.equal(app.schedulePage().props.title, '第 8 周');
+  assert.ok(app.find(app.weekGrid(8), props => props?.accessibilityLabel === '今天，周一，11月16日'));
+  pick('20253').props.onPress();
+  await tick();
+  app.render();
+  app.find(app.schedulePage().props.headerAction, props => props?.label === '回到当前周').props.onPress();
+  assert.equal(app.render().week, 8);
+  assert.equal(app.render().data.temporarySchedule, null);
+  const requests = f.calls.slice(start).filter(call => call.url.includes('/wdkbapp/'));
+  assert.equal(requests.filter(call => call.url.includes('kfdxnxqcx')).length, 1);
+  assert.equal(requests.filter(call => call.url.includes('queryXspkjg.do') && call.options.body === 'XNXQDM=20253').length, 3);
+  assert.ok(!requests.some(call => call.url.includes('acquireJxbxx')));
 });
