@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="./assets/icon-mark.png" alt="厦课图标" width="100">
+
 # 厦课
 
 ### XMUCommute
@@ -99,7 +101,7 @@ xmuc/
 感谢 [虾大助手](https://github.com/democard/xmu_assistant) 和 [厦大课表](https://github.com/ArrogHie/XMUTimeTabel)
 对厦课开发上的帮助
 
-感谢 Lizii 设计的 app 图标
+感谢 Lizii 设计的早期 App 图标
 
 本项目采用 [Apache-2.0](/LICENSE) 许可。
 

@@ -1,10 +1,10 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { AppState, Platform, Switch, Text, View } from 'react-native';
+import { AppState, Linking, Platform, Switch, Text, View } from 'react-native';
 import Constants from 'expo-constants';
 import { requireOptionalNativeModule } from 'expo';
 import { router, useRootNavigationState } from 'expo-router';
 import { withLightFeedback } from './haptics';
-import { checkLatestRelease, createVersionPresses, createVersionUpdateChecks, releaseAssetUrl, type AvailableUpdate, type UpdateDownload } from './version-updates';
+import { checkLatestRelease, createVersionPresses, createVersionUpdateChecks, releaseAssetUrl, repository, type AvailableUpdate, type UpdateDownload } from './version-updates';
 import { Button, SettingRow, SheetScreen, c, s, settingSwitchColors } from './ui';
 import { showSystemToast } from './system-toast';
 
@@ -60,7 +60,7 @@ export function VersionUpdateProvider({ automatic, children }: { automatic: bool
     checks.discardPendingReport();
     report({ release: {
       version: '9.9.9', simulated: true,
-      body: '模拟更新说明\n优化课程与作业展示。\n修复若干问题。',
+      body: '## 本次更新\n- 优化课程与作业展示。\n- 修复若干问题。',
     } }, true);
   }
   return <UpdateContext.Provider value={{ press, simulateRelease, content, show: setContent }}>{children}</UpdateContext.Provider>;
@@ -92,6 +92,11 @@ export function VersionUpdateSheet() {
   const download = content && 'download' in content ? content.download : null;
   const release = content && 'release' in content ? content.release : null;
   const target = release ?? download;
+  const section = release?.body.split(/^ {0,3}##[ \t]+/m).slice(1)
+    .find(part => /^本次更新(?:[ \t]+#+)?[ \t]*(?:\r?\n|$)/.test(part));
+  const items = section?.split(/\r?\n/).slice(1)
+    .map(line => line.trim().replace(/^(?:[-*+]|\d+[.)])[ \t]+/, ''))
+    .filter(Boolean) ?? [];
   const downloaded = download?.status === 'downloaded';
   const [working, setWorking] = useState(false);
   const downloading = download?.status === 'downloading';
@@ -146,7 +151,10 @@ export function VersionUpdateSheet() {
   return <SheetScreen title="版本更新" height="auto">
     {target && <>
       <Text style={s.title}>厦课 {target.version}</Text>
-      {!!release?.body && <Text style={s.body}>{release.body}</Text>}
+      {items.map((item, index) => <Text key={index} style={s.body}>• {item}</Text>)}
+      {release && <Button secondary label="查看完整说明" onPress={() => {
+        void Linking.openURL(`https://github.com/${repository}/releases/tag/v${release.version}`).catch(() => showSystemToast('无法打开完整说明'));
+      }} />}
       {downloading ? <>
         <View accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: download.progress }} style={{ height: 8, borderRadius: 4, backgroundColor: '#e8dfea', overflow: 'hidden' }}>
           <View style={{ height: 8, width: `${download.progress}%`, backgroundColor: c.accent }} />
