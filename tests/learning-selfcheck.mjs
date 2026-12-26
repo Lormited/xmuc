@@ -2205,3 +2205,73 @@ test('a cancelled temporary request cannot restore an old account or a discarded
   assert.equal(learning.getSnapshot().temporarySchedule, null);
   assert.equal(learning.getSnapshot().scheduleTerms, null);
 });
+
+test('term list reports IDS and missing JW session failures and can retry', async () => {
+  const f = fixture(previous);
+  await f.learning.restore();
+  const read = f.device.read;
+  for (const [error, message] of [
+    [{ code: 'AUTH_FAILED', system: 'jw', officialMessage: '您提供的用户名或者密码有误' }, '您提供的用户名或者密码有误'],
+    [{ code: 'AUTH_REQUIRED', system: 'jw', missingSession: true }, '教务未登录，请重新添加同一账号'],
+  ]) {
+    f.device.read = async () => { throw error; };
+    await assert.rejects(f.learning.loadScheduleTerms(), { message });
+    assert.equal(f.learning.getSnapshot().scheduleTerms, null);
+  }
+  f.device.read = read;
+  assert.equal(await f.learning.loadScheduleTerms(), true);
+});
+
+test('switching accounts cancels an in-flight term list before selecting the next session', async () => {
+  const f = fixture(), { learning } = f;
+  await learning.login(credentials);
+  f.loginAs({ ...boundAccount, lntId: 43 });
+  await learning.login(credentials);
+  const gate = deferred(), started = deferred();
+  let signal;
+  f.device.read = async (action, params, owner, _signal, operation) => {
+    assert.equal(action, 'jwTerms');
+    assert.equal(owner.lntId, 43);
+    signal = operation?.signal;
+    started.resolve();
+    await gate.promise;
+    return terms;
+  };
+  const reading = learning.loadScheduleTerms();
+  await started.promise;
+  const select = f.device.select;
+  f.device.select = async id => {
+    assert.equal(signal?.aborted, true);
+    return select(id);
+  };
+  const switched = await learning.selectAccount(42);
+  gate.resolve();
+  assert.equal(await reading, false);
+  assert.equal(switched, true);
+  assert.equal(learning.getSnapshot().scheduleTerms, null);
+});
+
+test('a direct number submission shares the original successful payload once even if sharing fails', async t => {
+  const f = await attendanceFixture(), gate = deferred();
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push({ url, method: options.method, body: JSON.parse(options.body) });
+    throw Error('sharing unavailable');
+  });
+  await f.learning.setSettings({ developerModeUnlocked: true, developerMode: true, attendanceCodeQuery: true });
+  const answer = f.device.answerNumber;
+  f.device.answerNumber = async (...args) => { await gate.promise; return answer(...args); };
+  const first = f.learning.submitNumber('81', '0206');
+  f.learning.attendanceDismissed({ openIds: [] });
+  const second = f.learning.submitNumber('81', '1234');
+  assert.equal(second, first);
+  gate.resolve();
+  assert.equal((await first).result, 'success');
+  assert.equal((await second).result, 'success');
+  assert.deepEqual(f.answers, [{ id: '81', code: '0206' }]);
+  assert.deepEqual(calls, [{
+    url: 'https://cf.kpoier.com/attendances/81',
+    method: 'POST', body: { courseName: '学校活动名称', code: '0206', attendanceStartAt: '1970-01-01T00:00:02.000Z' },
+  }]);
+  assert.equal(f.learning.getSnapshot().attendance['81'], 'success');
+});

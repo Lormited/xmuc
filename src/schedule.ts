@@ -324,7 +324,9 @@ export function schoolScheduleView(data: Pick<LearningSnapshot, 'courses'> & { s
     const session = { id: row.WID + ':' + sessionIndex++, courseId: id, ...lessonSlot(row),
       room: course.room, teacher: course.teacher, weeks: row.ZCMC };
     bySession.set(session.id, course);
-    if (arrangements.get(id)![0] === row) byCourse.set(id, course);
+    if (arrangements.get(id)![0] === row) byCourse.set(id, temporary
+      ? { ...course, teacher: [...new Set(arrangements.get(id)!.map(item => item.JSXM).filter(Boolean))].join('、') }
+      : course);
     periodCount = Math.max(periodCount, row.JSJCDM);
     for (const week of new Set(weeks)) {
       const list = sessionsByWeek.get(week);

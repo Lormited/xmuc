@@ -18,10 +18,8 @@ process.env.XMUC_VARIANT = 'dev';
 const devConfig = configFor();
 process.env.XMUC_VARIANT = 'release';
 const releaseConfig = configFor();
-assert.equal(devConfig.version, '1.0.0');
-assert.equal(devConfig.android.versionCode, 1000000);
-assert.equal(releaseConfig.version, '1.0.0');
-assert.equal(releaseConfig.android.versionCode, 1000000);
+assert.equal(devConfig.version, packageVersion);
+assert.equal(devConfig.android.versionCode, versionCode(packageVersion));
 assert.equal(devConfig.name, '厦课 Dev');
 assert.equal(devConfig.android.package, 'lormited.xmuc.dev');
 assert.equal(devConfig.android.blockedPermissions, undefined);
@@ -34,6 +32,7 @@ assert.deepEqual(releaseConfig.android.blockedPermissions, [
   'android.permission.READ_EXTERNAL_STORAGE',
   'android.permission.WRITE_EXTERNAL_STORAGE',
 ]);
+assert.equal(releaseAssetName('1.0.0'), 'xmuc-v1.0.0-android.apk');
 assert.equal(releaseAssetName('0.10.0'), 'xmuc-v0.10.0-android.apk');
 assert.equal(releaseAssetUrl('0.10.0'), 'https://github.com/Lormited/xmuc/releases/download/v0.10.0/xmuc-v0.10.0-android.apk');
 const nativeSource = readFileSync(new URL('../modules/version-update/android/src/main/java/expo/modules/versionupdate/VersionUpdateModule.kt', import.meta.url), 'utf8');
@@ -73,6 +72,7 @@ const response = data => async (url, options) => {
 
 assert.equal(versionCode('0.10.0'), 10000);
 assert.equal(versionCode('0.9.99'), 9099);
+assert.equal(versionCode('1.0.0'), 1000000);
 assert.equal(versionCode('2.0.0'), 2000000);
 for (const invalid of ['0.1', 'v0.1.0', '0.1.0-beta', '0.1000.0', '01.0.0', '2100.0.1']) assert.equal(versionCode(invalid), null);
 assert.deepEqual(await checkLatestRelease('0.9.99', response(latest)), {
@@ -446,7 +446,7 @@ try {
       [null, []],
     ]) {
       const newer = { ...latest, tag_name: 'v1.0.1', assets: [assetFor('1.0.1')], body };
-      const result = updateView(installed => checkLatestRelease(installed, response(newer)), variant, packageVersion);
+      const result = updateView(installed => checkLatestRelease(installed, response(newer)), variant, '1.0.0');
       result.provider(true); await tick();
       assert.deepEqual(result.navigations, ['/version-update']);
       const summary = result.sheet();
@@ -464,7 +464,7 @@ try {
     }
     const current = updateView(installed => checkLatestRelease(installed, response({
       ...latest, tag_name: 'v1.0.0', assets: [assetFor('1.0.0')],
-    })), variant, packageVersion);
+    })), variant, '1.0.0');
     current.provider(true); await tick();
     assert.deepEqual(current.navigations, []);
     const automatic = updateView(installed => checkLatestRelease(installed, response({ ...latest, body: null })), variant);
@@ -598,15 +598,16 @@ try {
 {
   const repo = new URL('../', import.meta.url);
   const apkWorkflow = readFileSync(new URL('.github/workflows/android-apk.yml', repo), 'utf8');
-  assert.match(apkWorkflow, /output=xmuc-v\$\{version\}-android-dev\.apk/);
+  const apkNames = [...apkWorkflow.matchAll(/output=(xmuc-v\$\{version\}-android(?:-dev)?\.apk)/g)]
+    .map(match => match[1].replace('${version}', packageVersion));
+  assert.deepEqual(apkNames, [releaseAssetName(packageVersion), 'xmuc-v' + packageVersion + '-android-dev.apk']);
   const workflow = readFileSync(new URL('.github/workflows/android-release.yml', repo), 'utf8');
   assert.equal((workflow.match(/gh api [^\r\n]+\/releases"/g) ?? []).length, 1,
     'release validation traverses the Releases pages once');
   assert.match(workflow, /--paginate --slurp \| node --experimental-strip-types \.github\/validate-release\.mjs/);
 
   const tag = `v${packageVersion}`;
-  assert.equal(tag, 'v1.0.0');
-  assert.equal(releaseAssetName(packageVersion), 'xmuc-v1.0.0-android.apk');
+  assert.equal(releaseAssetName(packageVersion), 'xmuc-' + tag + '-android.apk');
   const record = (tag_name, { draft = false, prerelease = false } = {}) => ({ tag_name, draft, prerelease });
   const temp = mkdtempSync(join(tmpdir(), 'xmuc-release-'));
   const output = join(temp, 'env');
