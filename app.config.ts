@@ -10,7 +10,7 @@ const baseConfig = {
     'expo-router',
     'expo-status-bar',
     'expo-font',
-    ['expo-splash-screen', { image: './assets/icon-mark.png', imageWidth: 144, backgroundColor: '#FDEDEE' }],
+    ['expo-splash-screen', { image: './assets/icon-mark.png', imageWidth: 144, backgroundColor: '#E2DBEB' }],
     [
       'expo-camera',
       {
@@ -39,7 +39,7 @@ const baseConfig = {
   android: {
     adaptiveIcon: {
       foregroundImage: './assets/icon-adaptive-foreground.png',
-      backgroundColor: '#FBEAEB',
+      backgroundImage: './assets/icon-adaptive-background.png',
       monochromeImage: './assets/icon-adaptive-monochrome.png',
     },
     softwareKeyboardLayoutMode: 'resize',

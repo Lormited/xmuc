@@ -2203,7 +2203,7 @@ function pages(f, { development = true, reminders = null } = {}) {
   const simulationPage = loadPage('../app/simulation-settings.tsx', pageMocks);
   const versionRows = loadPage('../src/version-update-view.tsx', {
     react: { ...react, useContext: () => ({ press: unlock => unlock() }) },
-    'react-native': native, 'expo-constants': { __esModule: true, default: { expoConfig: { version: '0.2.0' } } },
+    'react-native': native, 'expo-constants': { __esModule: true, default: { expoConfig: { version: '1.0.0' } } },
     'expo': { requireOptionalNativeModule: () => null }, 'expo-router': { router },
     './haptics': haptics, './version-updates': {}, './ui': ui, './system-toast': systemToast,
   });
@@ -3983,7 +3983,7 @@ test('About shows the app icon, ordered settings and an operable repository link
   assert.equal(title.props.children, '厦课');
   const version = app.find(app.expand(app.about()), props => props?.title === '版本');
   const versionTap = version.type(version.props);
-  assert.ok(app.find(versionTap, props => props?.children === 'v0.2.0'));
+  assert.ok(app.find(versionTap, props => props?.children === 'v1.0.0'));
   assert.equal(app.find(versionTap, props => props?.name === 'chevron-forward'), undefined);
   const link = app.find(app.about(), props => props?.title === 'GitHub 仓库');
   const tap = link.type(link.props);

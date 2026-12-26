@@ -20,16 +20,16 @@ try {
     assert.equal(config.android.icon ?? config.icon, undefined, variant);
     assert.deepEqual(config.android.adaptiveIcon, {
       foregroundImage: './assets/icon-adaptive-foreground.png',
-      backgroundColor: '#FBEAEB',
+      backgroundImage: './assets/icon-adaptive-background.png',
       monochromeImage: './assets/icon-adaptive-monochrome.png',
     }, variant);
-    for (const layer of [config.android.adaptiveIcon.foregroundImage, config.android.adaptiveIcon.monochromeImage]) {
+    for (const layer of [config.android.adaptiveIcon.backgroundImage, config.android.adaptiveIcon.foregroundImage, config.android.adaptiveIcon.monochromeImage]) {
       const image = readFileSync(new URL('../' + layer, import.meta.url));
       assert.equal(image.readUInt32BE(16), 1024, layer);
       assert.equal(image.readUInt32BE(20), 1024, layer);
     }
     const splash = config.plugins.find(plugin => Array.isArray(plugin) && plugin[0] === 'expo-splash-screen');
-    assert.deepEqual(splash?.[1], { image: './assets/icon-mark.png', imageWidth: 144, backgroundColor: '#FDEDEE' }, variant);
+    assert.deepEqual(splash?.[1], { image: './assets/icon-mark.png', imageWidth: 144, backgroundColor: '#E2DBEB' }, variant);
     const notifications = config.plugins.find(plugin => plugin === 'expo-notifications' || Array.isArray(plugin) && plugin[0] === 'expo-notifications');
     assert.equal(notifications, 'expo-notifications', variant);
   }

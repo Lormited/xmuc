@@ -10,7 +10,7 @@ import { ES2022, transpileSource } from './test-module.mjs';
 import { checkLatestRelease, createVersionUpdateChecks, createVersionPresses, releaseAssetName, releaseAssetUrl, repository, versionCode } from '../src/version-updates.ts';
 
 const assetFor = version => ({ name: `xmuc-v${version}-android.apk`, browser_download_url: `https://github.com/Lormited/xmuc/releases/download/v${version}/xmuc-v${version}-android.apk` });
-const latest = { tag_name: 'v0.10.0', draft: false, prerelease: false, body: '更新内容\n修复问题', assets: [assetFor('0.10.0')] };
+const latest = { tag_name: 'v0.10.0', draft: false, prerelease: false, body: '## 本次更新\n- 更新内容\n- 修复问题', assets: [assetFor('0.10.0')] };
 const packageVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url))).version;
 const { default: appConfig } = await import('../app.config.ts');
 const configFor = () => appConfig();
@@ -18,6 +18,10 @@ process.env.XMUC_VARIANT = 'dev';
 const devConfig = configFor();
 process.env.XMUC_VARIANT = 'release';
 const releaseConfig = configFor();
+assert.equal(devConfig.version, '1.0.0');
+assert.equal(devConfig.android.versionCode, 1000000);
+assert.equal(releaseConfig.version, '1.0.0');
+assert.equal(releaseConfig.android.versionCode, 1000000);
 assert.equal(devConfig.name, '厦课 Dev');
 assert.equal(devConfig.android.package, 'lormited.xmuc.dev');
 assert.equal(devConfig.android.blockedPermissions, undefined);
@@ -194,7 +198,7 @@ try {
 } finally {
   mock.timers.reset();
 }
-function updateView(check = installed => checkLatestRelease(installed, response(latest)), variant = 'release') {
+function updateView(check = installed => checkLatestRelease(installed, response(latest)), variant = 'release', installedVersion = '0.9.99') {
   const alerts = [], nativeToasts = [], navigations = [], automaticChanges = [], links = [];
   const providerHooks = [], sheetHooks = [];
   const data = { ready: true, autoCheckUpdates: true, developerModeUnlocked: false, developerMode: false };
@@ -244,10 +248,10 @@ function updateView(check = installed => checkLatestRelease(installed, response(
       Alert: { alert: (...args) => alerts.push(args) },
       ToastAndroid: { SHORT: 0, show: (...args) => nativeToasts.push(args) },
     },
-    'expo-constants': { __esModule: true, default: { expoConfig: { ...(variant === 'dev' ? devConfig : releaseConfig), version: '0.9.99' } } },
+    'expo-constants': { __esModule: true, default: { expoConfig: { ...(variant === 'dev' ? devConfig : releaseConfig), version: installedVersion } } },
     'expo': { requireOptionalNativeModule: () => native },
     'expo-router': { useRootNavigationState: () => ({ key: 'root' }), router: { navigate: path => navigations.push(path) } },
-    './version-updates': { releaseAssetUrl, createVersionPresses, createVersionUpdateChecks, checkLatestRelease: installed => { checks++; return check(installed); } },
+    './version-updates': { repository, releaseAssetUrl, createVersionPresses, createVersionUpdateChecks, checkLatestRelease: installed => { checks++; return check(installed); } },
     './ui': { AppIcon: 'AppIcon', SettingRow: 'SettingRow', DetailScreen: 'DetailScreen', RowGroup: 'RowGroup', SheetScreen: 'SheetScreen', Button: 'Button', Note: 'Note', c: {}, s: {} },
     './haptics': { withLightFeedback: action => value => { feedback++; action(value); } },
   };
@@ -343,7 +347,8 @@ try {
     assert.equal(sheet.type, 'SheetScreen');
     assert.equal(sheet.props.height, 'auto');
     assert.ok(app.find(sheet, node => hasText(node, '厦课 0.10.0')));
-    assert.ok(app.find(sheet, node => node.props?.children === latest.body));
+    assert.ok(app.find(sheet, node => hasText(node, '• 更新内容')));
+    assert.ok(app.find(sheet, node => hasText(node, '• 修复问题')));
     const button = label => app.find(app.sheet(), node => node.props?.label === label);
     async function checkActionFailure(label, method, message) {
       mock.method(app.native, method, async () => { throw Error(method); }, { times: 1 });
@@ -432,6 +437,36 @@ try {
     assert.deepEqual(failedUnlock.nativeToasts, []);
     assert.equal(failedUnlock.checks, 0);
 
+    for (const [body, items] of [
+      ['![横幅](https://example.com/banner.png)\n[下载](https://example.com)\n## 本次更新\n- 修复签到\n* 优化课表\n## 下载\n- 其他内容', ['修复签到', '优化课表']],
+      ['## 说明\r\n其他信息\r\n## 本次更新\r\n1. 修复签到\r\n2. 优化课表', ['修复签到', '优化课表']],
+      ['## 其他章节\n- 其他内容', []],
+      ['## 本次更新\n\n## 其他章节\n- 其他内容', []],
+      ['## 本次更新', []],
+      [null, []],
+    ]) {
+      const newer = { ...latest, tag_name: 'v1.0.1', assets: [assetFor('1.0.1')], body };
+      const result = updateView(installed => checkLatestRelease(installed, response(newer)), variant, packageVersion);
+      result.provider(true); await tick();
+      assert.deepEqual(result.navigations, ['/version-update']);
+      const summary = result.sheet();
+      assert.ok(result.find(summary, node => hasText(node, '厦课 1.0.1')));
+      assert.ok(result.find(summary, node => node.props?.label === '下载'));
+      for (const item of items) assert.ok(result.find(summary, node => hasText(node, '• ' + item)), item);
+      for (const hidden of ['横幅', '其他内容', '其他信息', '## 本次更新', 'https://example.com']) {
+        assert.equal(result.find(summary, node => node.type === 'Text' && String(node.props.children).includes(hidden)), undefined);
+      }
+      const full = result.find(summary, node => node.props?.label === '查看完整说明');
+      assert.ok(full);
+      full.props.onPress(); await tick();
+      assert.deepEqual(result.links, ['https://github.com/Lormited/xmuc/releases/tag/v1.0.1']);
+      assert.equal(result.checks, 1);
+    }
+    const current = updateView(installed => checkLatestRelease(installed, response({
+      ...latest, tag_name: 'v1.0.0', assets: [assetFor('1.0.0')],
+    })), variant, packageVersion);
+    current.provider(true); await tick();
+    assert.deepEqual(current.navigations, []);
     const automatic = updateView(installed => checkLatestRelease(installed, response({ ...latest, body: null })), variant);
     automatic.provider(true); await tick();
     assert.deepEqual(automatic.navigations, ['/version-update']);
@@ -464,7 +499,7 @@ try {
   debugRow.props.onPress();
   assert.deepEqual(simulated.navigations, ['/version-update']);
   assert.ok(simulated.find(simulated.sheet(), node => hasText(node, '厦课 9.9.9')));
-  assert.ok(simulated.find(simulated.sheet(), node => node.type === 'Text' && String(node.props.children).startsWith('模拟更新说明')));
+  assert.ok(simulated.find(simulated.sheet(), node => hasText(node, '• 优化课程与作业展示。')));
   simulated.find(simulated.sheet(), node => node.props?.label === '下载').props.onPress();
   await tick();
   assert.deepEqual(simulated.nativeToasts, [['模拟版本仅用于验收', 0]]);
@@ -562,12 +597,16 @@ try {
 }
 {
   const repo = new URL('../', import.meta.url);
+  const apkWorkflow = readFileSync(new URL('.github/workflows/android-apk.yml', repo), 'utf8');
+  assert.match(apkWorkflow, /output=xmuc-v\$\{version\}-android-dev\.apk/);
   const workflow = readFileSync(new URL('.github/workflows/android-release.yml', repo), 'utf8');
   assert.equal((workflow.match(/gh api [^\r\n]+\/releases"/g) ?? []).length, 1,
     'release validation traverses the Releases pages once');
   assert.match(workflow, /--paginate --slurp \| node --experimental-strip-types \.github\/validate-release\.mjs/);
 
   const tag = `v${packageVersion}`;
+  assert.equal(tag, 'v1.0.0');
+  assert.equal(releaseAssetName(packageVersion), 'xmuc-v1.0.0-android.apk');
   const record = (tag_name, { draft = false, prerelease = false } = {}) => ({ tag_name, draft, prerelease });
   const temp = mkdtempSync(join(tmpdir(), 'xmuc-release-'));
   const output = join(temp, 'env');
