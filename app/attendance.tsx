@@ -2,11 +2,12 @@ import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Keyboard, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useIsFocused, useLocalSearchParams, useNavigation } from 'expo-router';
 import * as LegacyLocation from 'expo-location';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLearning } from '@/learning-context';
 import { cleanCode, type AttendanceResult, type Method } from '@/learning-model';
 import { attendanceCodeQueryErrorText, queryAttendanceCodeTest } from '@/attendance-code';
 import type { AttendanceReceipt } from '@/attendance';
-import { Button, Icon, SchoolLoginNotice, Tap, c, goBack, s } from '@/ui';
+import { Button, Icon, SchoolLoginNotice, SheetFrame, Tap, c, goBack, s } from '@/ui';
 import { showSystemToast } from '@/system-toast';
 import { AttendanceMark } from '@/status-motion';
 import { QrAttendance } from '@/qr-attendance';
@@ -45,6 +46,7 @@ export default function Attendance() {
   const eligible = simulated ? !!local : !!rollcall && data.authenticated && !data.loggingIn && !data.pendingAttendance[rollcallId] && !data.attendance[rollcallId];
   const method = local?.method ?? rollcall?.method ?? receiptMethod ?? 'number';
   const showQuery = canShareAttendanceCode();
+  const bottomPadding = Math.max(12, useSafeAreaInsets().bottom);
   const panelHeight = method === 'number' ? phase === 'failed' ? 316 : phase === 'input' && eligible && !showQuery ? 184 : 256 : 408;
   useEffect(() => {
     mounted.current = true;
@@ -254,7 +256,7 @@ export default function Attendance() {
       }
     }
   }
-  return <View style={{ height: panelHeight + 12, backgroundColor: '#fcf8fc' }}>
+  return <SheetFrame onDismiss={close} style={{ height: panelHeight + bottomPadding, paddingBottom: bottomPadding }}>
     <View accessibilityViewIsModal style={[a.panel, { height: panelHeight }]}>
       <View style={a.header}><Text accessibilityRole="header" style={a.course}>{simulated ? '模拟签到' : rollcall ? activityTitle : receiptTitle ?? '签到'}</Text><Tap label="关闭签到" onPress={close} style={s.iconButton}><Icon name="close" size={21} /></Tap></View>
       <ScrollView bounces alwaysBounceVertical overScrollMode="always" keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={a.content}>
@@ -292,10 +294,10 @@ export default function Attendance() {
         </>}
       </ScrollView>
     </View>
-  </View>;
+  </SheetFrame>;
 }
 const a = StyleSheet.create({
-  panel: { backgroundColor: '#fcf8fc', borderTopLeftRadius: 30, borderTopRightRadius: 30, overflow: 'hidden', paddingTop: 8, paddingBottom: 12 },
+  panel: { flexShrink: 1, paddingTop: 8, paddingBottom: 12 },
   header: { paddingLeft: 24, paddingRight: 14, minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 12 },
   course: { flex: 1, fontSize: 18, lineHeight: 26, color: c.ink, fontWeight: '600' },
   content: { paddingHorizontal: 24, paddingTop: 12, paddingBottom: 12, gap: 12 },

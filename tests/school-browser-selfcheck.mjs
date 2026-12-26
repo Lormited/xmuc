@@ -2109,7 +2109,7 @@ function pages(f, { development = true, reminders = null } = {}) {
     AppState: { currentState: 'active', addEventListener(_event, listener) {
     todoClock.listeners.add(listener);
     return { remove() { todoClock.listeners.delete(listener); } };
-  } }, Platform: { OS: 'android' }, View: 'View', Text: 'Text', Image: 'Image', ActivityIndicator: 'ActivityIndicator', ScrollView: 'ScrollView', Switch: 'Switch', TextInput: 'TextInput', Pressable: 'Pressable',
+  } }, Platform: { OS: 'android' }, KeyboardAvoidingView: 'KeyboardAvoidingView', View: 'View', Text: 'Text', Image: 'Image', ActivityIndicator: 'ActivityIndicator', ScrollView: 'ScrollView', Switch: 'Switch', TextInput: 'TextInput', Pressable: 'Pressable',
     AccessibilityInfo: { isReduceMotionEnabled: async () => false, addEventListener: () => ({ remove() {} }) },
     StyleSheet: { create: value => value }, useWindowDimensions: () => ({ width: 400, height: f.windowHeight ?? 800 }) };
   const systemToast = loadPage('../src/system-toast.ts', { 'react-native': native });
@@ -2681,6 +2681,26 @@ test('account sheets fit content and keep scrolling bounded for different accoun
       assert.ok(app.find(scroll, props => props?.label === (mode === 'logout' ? '确定' : '新增账号')));
       assert.equal(tree.props.style.height, undefined);
       assert.equal(tree.props.style.paddingBottom, 8);
+      const frame = tree.type(tree.props);
+      assert.equal(frame.type, 'KeyboardAvoidingView');
+      assert.equal(frame.props.behavior, 'padding');
+      assert.equal(frame.props.enabled, false);
+      assert.equal(frame.props.style.justifyContent, 'flex-end');
+      assert.equal(frame.props.children[1].props.style[0].flexShrink, 1);
+      assert.equal(panel.props.style.flexShrink, 1);
+      const backdrop = frame.props.children[0];
+      assert.equal(backdrop.props.label, '关闭浮窗');
+      const press = backdrop.type(backdrop.props).props;
+      const start = { nativeEvent: { pageX: 100, pageY: 100 } };
+      const dragged = { nativeEvent: { pageX: 100, pageY: 150 } };
+      const before = app.navigations.length;
+      press.onTouchStart(start);
+      press.onTouchMove(dragged);
+      press.onPress(dragged);
+      assert.equal(app.navigations.length, before);
+      press.onTouchStart(start);
+      press.onPress(start);
+      assert.equal(app.navigations.at(-1)[0], 'back');
     }
     f.windowHeight = 500;
     const sheet = app.accountsPage();
@@ -2688,7 +2708,9 @@ test('account sheets fit content and keep scrolling bounded for different accoun
     assert.equal(shortPanel.props.style.maxHeight, 492);
     const fixedPanel = app.find(sheet.type({ ...sheet.props, height: 380 }), props => props?.accessibilityViewIsModal);
     assert.equal(fixedPanel.props.style.height, 380);
-    assert.equal(fixedPanel.props.style.maxHeight, undefined);
+    assert.equal(fixedPanel.props.style.flexShrink, 1);
+    const tallSheet = sheet.type({ ...sheet.props, height: 610 });
+    assert.equal(tallSheet.type(tallSheet.props).props.children[1].props.style[0].flexShrink, 1);
   }
 });
 
@@ -5525,7 +5547,7 @@ test('temporary timetable sheet navigates to the selected term, retains its week
   const current = context.data.schedule;
   const start = f.calls.length;
   const termButton = () => app.find(app.schedulePage().props.headerAction, props => props?.label === '选择学期');
-  const pick = code => app.find(app.scheduleTerms(), props => props?.label === model.academicTermLabel(code));
+  const pick = code => app.find(app.scheduleTerms(), props => props?.title === model.academicTermLabel(code));
   termButton().props.onPress();
   assert.equal(app.navigations.at(-1)[1], '/schedule-terms');
   app.scheduleTerms();
@@ -5534,15 +5556,19 @@ test('temporary timetable sheet navigates to the selected term, retains its week
   await f.learning.refresh();
   context = app.render();
   const sheet = app.scheduleTerms();
-  assert.deepEqual(Array.from(sheet.props.children[0], item => item.props.label), ['2026-2027学年 第1学期', '2025-2026学年 第3学期', '2025-2026学年 第2学期']);
-  assert.equal(pick('20261').props.accessibilityState.checked, true);
-  assert.equal(pick('20253').props.accessibilityState.checked, false);
+  assert.deepEqual(Array.from(sheet.props.children[0], item => item.props.title), ['2026-2027学年 第1学期', '2025-2026学年 第3学期', '2025-2026学年 第2学期']);
+  assert.equal(pick('20261').props.selected, true);
+  assert.equal(pick('20253').props.selected, false);
+  const choice = pick('20261');
+  const checked = choice.type(choice.props);
+  assert.equal(checked.props.role, 'radio');
+  assert.equal(checked.props.accessibilityState.checked, true);
   pick('20253').props.onPress();
   await tick();
   context = app.render();
   assert.equal(app.navigations.at(-1)[0], 'back');
   assert.equal(context.week, 1);
-  assert.match(app.schedulePage().props.title, /第 1 周.*2025-2026学年 第3学期/);
+  assert.equal(app.schedulePage().props.title, '第 1 周');
   assert.doesNotMatch(JSON.stringify(app.weekGrid(1)), /今天，周|11月16日/);
   assert.equal(context.data.schedule, current);
   assert.match(JSON.stringify(app.today()), /当前课程/);
@@ -5574,7 +5600,7 @@ test('temporary timetable sheet navigates to the selected term, retains its week
   context = app.render();
   assert.equal(context.week, 2);
   assert.equal(context.data.temporarySchedule.jwTermCode, '20253');
-  assert.equal(pick('20253').props.accessibilityState.checked, true);
+  assert.equal(pick('20253').props.selected, true);
   assert.equal(context.data.reminderCleanupFailed, true);
   cleanupFailed = false;
   assert.equal(await context.logout(), true);
@@ -5583,7 +5609,7 @@ test('temporary timetable sheet navigates to the selected term, retains its week
   assert.equal(context.data.reminderCleanupFailed, false);
   assert.equal(context.data.temporarySchedule.jwTermCode, '20253');
   assert.equal(context.week, 2);
-  assert.equal(pick('20253').props.accessibilityState.checked, true);
+  assert.equal(pick('20253').props.selected, true);
   pick('20253').props.onPress();
   await tick();
   assert.equal(app.render().week, 1);
@@ -5634,5 +5660,5 @@ test('term sheet shows the official authentication error and missing session gui
   await tick();
   app.render();
   assert.equal(retry(), undefined);
-  assert.ok(app.find(app.scheduleTerms(), props => props?.label === model.academicTermLabel('20261')));
+  assert.ok(app.find(app.scheduleTerms(), props => props?.title === model.academicTermLabel('20261')));
 });

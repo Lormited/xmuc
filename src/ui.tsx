@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Image, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions, type AccessibilityRole, type AccessibilityState, type StyleProp, type TextProps, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Image, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions, type AccessibilityRole, type AccessibilityState, type StyleProp, type TextProps, type ViewStyle } from 'react-native';
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming, type SharedValue } from 'react-native-reanimated';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { BlurView } from 'expo-blur';
@@ -104,19 +104,27 @@ export function goBack() { if (router.canGoBack()) router.back(); else router.re
 export function DetailScreen({ title, children, resource }: { title: string; children: ReactNode; resource?: Resource }) {
   return <Screen back title={title} resource={resource}><View style={{ paddingHorizontal: 24, gap: 20 }}>{children}</View></Screen>;
 }
+export function SheetFrame({ children, onDismiss = goBack, style }: { children: ReactNode; onDismiss?: () => void; style?: StyleProp<ViewStyle> }) {
+  const insets = useSafeAreaInsets();
+  return <KeyboardAvoidingView behavior="padding" enabled={Platform.OS === 'ios'} style={{ flex: 1, justifyContent: 'flex-end', paddingTop: insets.top }}>
+    <Tap label="关闭浮窗" onPress={onDismiss} hitSlop={0}
+      style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.3)' }]} />
+    <View style={[{ flexShrink: 1, borderTopLeftRadius: 30, borderTopRightRadius: 30, overflow: 'hidden', backgroundColor: '#fcf8fc' }, style]}>{children}</View>
+  </KeyboardAvoidingView>;
+}
 export function SheetScreen({ title, children, height = 332 }: { title: string; children: ReactNode; height?: number | 'auto' }) {
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const fitContent = height === 'auto';
   const panelSize: ViewStyle = fitContent
-    ? { maxHeight: Math.min(620, windowHeight - insets.top - insets.bottom - 8) }
-    : { height };
-  return <View style={{ ...(fitContent ? { paddingBottom: 8 } : { height: height + 8 }), backgroundColor: '#fcf8fc' }}>
-    <View accessibilityViewIsModal style={{ ...panelSize, borderTopLeftRadius: 30, borderTopRightRadius: 30, overflow: 'hidden', backgroundColor: '#fcf8fc' }}>
+    ? { flexShrink: 1, maxHeight: Math.min(620, windowHeight - insets.top - insets.bottom - 8) }
+    : { flexShrink: 1, height };
+  return <SheetFrame style={fitContent ? { paddingBottom: 8 } : { height: height + 8, paddingBottom: 8 }}>
+    <View accessibilityViewIsModal style={panelSize}>
       <View style={[s.between, { paddingLeft: 24, paddingRight: 14, minHeight: 68 }]}><Text accessibilityRole="header" style={s.headerTitle}>{title}</Text><Tap label={'关闭' + title} onPress={goBack} style={s.iconButton}><Icon name="close" /></Tap></View>
       <Animated.ScrollView style={fitContent ? { flexGrow: 0, flexShrink: 1 } : undefined} keyboardShouldPersistTaps="handled" bounces alwaysBounceVertical overScrollMode="always" contentContainerStyle={{ paddingHorizontal: 24, paddingTop: 4, paddingBottom: Math.max(insets.bottom, 20), gap: 9 }}>{children}</Animated.ScrollView>
     </View>
-  </View>;
+  </SheetFrame>;
 }
 export function Section({ title, action, onPress }: { title: string; action?: string; onPress?: () => void }) {
   return <View style={[s.between, { marginHorizontal: 24, marginBottom: 14, minHeight: 26, gap: 8 }]}><Text accessibilityRole="header" style={s.sectionTitle}>{title}</Text>{action && onPress && <Tap haptic onPress={onPress} label={action} hitSlop={9} style={[s.inline, { minHeight: 30 }]}><Text style={s.actionText}>{action}</Text><Icon name="chevron-forward" size={13} color="#93859f" /></Tap>}</View>;
@@ -200,8 +208,8 @@ export function SettingRow({ icon, title, description, value, onPress, danger = 
   const content = <><Icon name={icon} color={danger ? c.red : c.icon} />{description ? <View style={{ flex: 1 }}><Text style={[s.settingLabel, { flex: 0 }]}>{title}</Text><Text style={s.small}>{description}</Text></View> : <Text style={s.settingLabel}>{title}</Text>}{value && <Text style={s.settingValue} numberOfLines={1}>{value}</Text>}{trailing ?? (onPress && <Icon name="chevron-forward" size={15} color="#b9b2c1" />)}{variant === 'group' && !last && <View style={s.insetRule} />}</>;
   return onPress ? <Tap haptic={haptic} disabled={disabled} label={description ? title + '，' + description : title} onPress={onPress} style={style}>{content}</Tap> : <View style={style}>{content}</View>;
 }
-export function Choice({ title, description, selected, onPress, multiple = false }: { title: string; description?: string; selected: boolean; onPress: () => void; multiple?: boolean }) {
-  return <Tap onPress={onPress} role={multiple ? 'checkbox' : 'radio'} label={title} accessibilityState={{ checked: selected }} style={[s.choice, selected && { backgroundColor: '#ece3f1', borderColor: '#d6c8df' }]}><View style={{ flex: 1, gap: 5 }}><Text style={s.todoTitle}>{title}</Text>{description && <Text style={s.small}>{description}</Text>}</View><Icon name={selected ? 'checkmark-circle' : 'ellipse-outline'} size={22} color={selected ? c.accent : '#b6a8bf'} /></Tap>;
+export function Choice({ title, description, selected, onPress, multiple = false, haptic = false }: { title: string; description?: string; selected: boolean; onPress: () => void; multiple?: boolean; haptic?: boolean }) {
+  return <Tap haptic={haptic} onPress={onPress} role={multiple ? 'checkbox' : 'radio'} label={title} accessibilityState={{ checked: selected }} style={[s.choice, selected && { backgroundColor: '#ece3f1', borderColor: '#d6c8df' }]}><View style={{ flex: 1, gap: 5 }}><Text style={s.todoTitle}>{title}</Text>{description && <Text style={s.small}>{description}</Text>}</View><Icon name={selected ? 'checkmark-circle' : 'ellipse-outline'} size={22} color={selected ? c.accent : '#b6a8bf'} /></Tap>;
 }
 export function Segments({ labels, index, onChange }: { labels: readonly string[]; index: number; onChange: (index: number) => void }) {
   return <View style={{ flexDirection: 'row', padding: 5, borderRadius: 22, backgroundColor: 'rgba(224,211,231,.65)', gap: 5 }}>

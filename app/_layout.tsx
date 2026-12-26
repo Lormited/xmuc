@@ -18,8 +18,8 @@ function Navigation() {
   const { demo, reducedMotion, attendanceDismissed } = useLearning();
   const navigation = useNavigationContainerRef();
   const contentSheetOptions = {
-    presentation: 'formSheet', gestureEnabled: true, contentStyle: { backgroundColor: '#fcf8fc' },
-    animation: reducedMotion ? 'fade' : 'slide_from_bottom', sheetAllowedDetents: 'fitToContents', sheetGrabberVisible: true, sheetCornerRadius: 30, sheetExpandsWhenScrolledToEdge: false,
+    presentation: 'transparentModal', gestureEnabled: false, contentStyle: { backgroundColor: 'transparent' },
+    animation: reducedMotion ? 'fade' : 'slide_from_bottom',
   } as const;
   return <View style={{ flex: 1, backgroundColor: '#f3edf5' }}>
     <StatusBar style="dark" />
@@ -35,7 +35,7 @@ function Navigation() {
       attendanceDismissed({ openIds });
     } }} screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#fff' }, animation: 'fade', animationDuration: 180, gestureEnabled: false }}>
       <Stack.Screen name="(tabs)" />
-      <Stack.Screen name="attendance" options={{ ...contentSheetOptions, contentStyle: { backgroundColor: '#f9f2f8' } }} />
+      <Stack.Screen name="attendance" options={contentSheetOptions} />
       <Stack.Protected guard={!demo}>
         <Stack.Screen name="settings" />
         <Stack.Screen name="runtime-logs" />

@@ -143,7 +143,7 @@ function screen(learning, params, { location = {}, platform = 'android', parent,
         attendanceCodeQueryErrorText: error => error?.httpStatus === 404 ? '没有找到对应的测试记录' : '签到码服务异常，请稍后重试',
         queryAttendanceCodeTest: async queryId => { queries.push(queryId); return queryReply(queryId); },
       };
-      if (name === '@/ui') return { Button: 'Button', Icon: 'Icon', Note: 'Note', SchoolLoginNotice: 'SchoolLoginNotice', Tap: 'Tap', c: {}, s: {}, goBack };
+      if (name === '@/ui') return { Button: 'Button', Icon: 'Icon', Note: 'Note', SchoolLoginNotice: 'SchoolLoginNotice', SheetFrame: 'SheetFrame', Tap: 'Tap', c: {}, s: {}, goBack };
       if (name === '@/status-motion') return { AttendanceMark: 'AttendanceMark' };
       if (name === '@/qr-attendance') return { QrAttendance: 'QrAttendance' };
       if (name === '@/haptics') return { lightFeedback: () => pulses++ };
@@ -213,6 +213,11 @@ function screen(learning, params, { location = {}, platform = 'android', parent,
   });
   const layoutTree = layout.navigation();
   const attendanceProps = find(node => node.props?.name === 'attendance', layoutTree).props;
+  for (const name of ['attendance', 'accounts', 'conflicts', 'schedule-terms', 'version-update', 'exam-reminder-settings', 'homework-limit', 'simulation-settings', ...Object.keys(styleOptions.styleSheets)]) {
+    const options = find(node => node.props?.name === name, layoutTree).props.options;
+    assert.equal(options.presentation, 'transparentModal', name);
+    assert.equal(options.gestureEnabled, false, name);
+  }
   function stack() {
     const descriptors = Object.fromEntries(stackState.routes.map(item => [item.key, { navigation, options: item.name === 'attendance' ? attendanceProps.options : {} }]));
     const emit = runInNewContext('(' + routeListenerSource + ')', { state: stackState, screens: { attendance: { props: attendanceProps } }, descriptors, screenListeners: undefined });
@@ -1346,7 +1351,7 @@ test('a result timer pauses while covered and manual closing cannot navigate a s
 test('installed native-stack dismissal consumes school receipts for each method and close action', async () => {
   const position = { latitude: 24.441, longitude: 118.103, accuracy: 7, altitude: null, altitudeAccuracy: null, heading: null, speed: null };
   const location = { requestForegroundPermissions: async () => ({ granted: true }), getPosition: async () => locationFix(position) };
-  for (const method of ['number', 'qr', 'radar']) for (const close of ['auto', 'manual', 'gesture', 'system-back']) {
+  for (const method of ['number', 'qr', 'radar']) for (const close of ['auto', 'manual', 'outside', 'gesture', 'system-back']) {
     const id = '81';
     const { app } = await realScreen(undefined, method, id, location);
     await app.context.setSettings({ developerModeUnlocked: true, developerMode: true, attendanceCodeQuery: true }); await app.flush();
@@ -1360,12 +1365,13 @@ test('installed native-stack dismissal consumes school receipts for each method 
     assert.ok(app.state.rollcalls.some(item => item.id === id), 'keep the card while its successful receipt is open');
     if (close === 'auto') app.advance(1000);
     if (close === 'manual') app.close();
+    if (close === 'outside') app.find(node => node.type === 'SheetFrame').props.onDismiss();
     app.nativeDismiss(close === 'gesture');
     assert.equal(app.state.attendance[id], 'success', [method, close].join(' '));
     assert.deepEqual(Object.keys(app.state.pendingAttendance), []);
     assert.equal(app.state.rollcalls.some(item => item.id === id), false, 'closed successful sheet must not leave an unavailable card');
     app.advance(2000);
-    assert.equal(app.backRequests, close === 'auto' || close === 'manual' ? 1 : 0, 'native dismissal cannot schedule a second back');
+    assert.equal(app.backRequests, ['auto', 'manual', 'outside'].includes(close) ? 1 : 0, 'native dismissal cannot schedule a second back');
   }
 });
 

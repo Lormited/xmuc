@@ -11,7 +11,7 @@ const ROW = 68;
 export default function Schedule() {
   const { data, demo, week, selectWeek, scheduleTimetable: timetable, currentScheduleWeek, syncScheduleDay, returnToCurrentSchedule } = useLearning();
   const temporaryTerm = data.temporarySchedule?.jwTermCode;
-  const title = '第 ' + week + ' 周' + (temporaryTerm ? ' · ' + timetable.name : '');
+  const title = '第 ' + week + ' 周';
   useFocusEffect(useCallback(() => {
     syncScheduleDay();
     const subscription = AppState.addEventListener('change', status => { if (status === 'active') syncScheduleDay(); });

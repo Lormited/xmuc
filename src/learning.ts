@@ -605,7 +605,9 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
     const task = readScheduleTerms(device, account, { signal: controller.signal })
       .then(terms => {
         if (controller.signal.aborted || identity !== owner) return false;
-        publish({ scheduleTerms: terms });
+        const enrollmentYear = /^\d{3}(20\d{2})\d{7}$/.exec(account.studentNumber)?.[1];
+        publish({ scheduleTerms: terms.filter(term => !enrollmentYear
+          || term.jwTermCode.slice(0, 4) >= enrollmentYear || term.jwTermCode === state.schedule?.jwTermCode) });
         return true;
       })
       .catch(error => {

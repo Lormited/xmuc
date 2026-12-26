@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import { useLearning } from '@/learning-context';
 import { showSystemToast } from '@/system-toast';
 import { academicTermLabel } from '@/learning-model';
-import { Button, Icon, SheetScreen, Tap, c, s } from '@/ui';
+import { Button, Choice, SheetScreen, c, s } from '@/ui';
 
 export default function ScheduleTerms() {
   const { data, loadScheduleTerms, selectScheduleTerm } = useLearning();
@@ -28,13 +28,9 @@ export default function ScheduleTerms() {
   }, [loadScheduleTerms]);
   const selected = data.temporarySchedule?.jwTermCode ?? data.schedule?.jwTermCode;
   return <SheetScreen title="选择学期" height="auto">
-    {data.scheduleTerms?.map(term => <Tap haptic key={term.jwTermCode} role="radio" label={academicTermLabel(term.jwTermCode)}
-      accessibilityState={{ checked: selected === term.jwTermCode }}
-      style={[s.between, { minHeight: 48, paddingHorizontal: 12 }]}
-      onPress={() => { router.back(); void selectScheduleTerm(term.jwTermCode); }}>
-      <Text style={s.rowLabel}>{academicTermLabel(term.jwTermCode)}</Text>
-      {selected === term.jwTermCode && <Icon name="checkmark" color={c.accent} size={22} />}
-    </Tap>)}
+    {data.scheduleTerms?.map(term => <Choice haptic key={term.jwTermCode} title={academicTermLabel(term.jwTermCode)}
+      selected={selected === term.jwTermCode}
+      onPress={() => { router.back(); void selectScheduleTerm(term.jwTermCode); }} />)}
     {!data.scheduleTerms && (failed
       ? <Button label="重试读取学期" onPress={() => void readTerms()} />
       : <View style={[s.inline, { minHeight: 48 }]}><ActivityIndicator color={c.accent} /><Text style={s.body}>正在读取学期</Text></View>)}

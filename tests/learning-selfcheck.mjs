@@ -2101,6 +2101,31 @@ test('考试刷新超时时提示连接超时并保留考试缓存', async () =>
   assert.equal(f.learning.getSnapshot().examMessage, '连接超时');
 });
 
+test('the semester picker only lists terms from the account enrollment year and retains the current term', async () => {
+  const termCodes = ['20231', '20243', '20241', '20251', '20261'];
+  for (const [studentNumber, expected] of [
+    ['12320240000001', ['20261', '20251', '20243', '20241']],
+    ['12320260000001', ['20261']],
+    ['12320270000001', ['20261']],
+    ['001234', ['20261', '20251', '20243', '20241', '20231']],
+  ]) {
+    const f = fixture();
+    f.loginAs({ ...boundAccount, studentNumber });
+    assert.equal(await f.learning.login(credentials), true);
+    const calls = [];
+    f.device.read = async (action, params) => {
+      calls.push([action, params]);
+      assert.equal(action, 'jwTerms');
+      return { code: '0', datas: { kfdxnxqcx: { rows: termCodes.map(code => ({ XNXQDM: code, XNXQDM_DISPLAY: code })) } } };
+    };
+    assert.equal(await f.learning.loadScheduleTerms(), true);
+    assert.equal(await f.learning.loadScheduleTerms(), true);
+    assert.deepEqual(f.learning.getSnapshot().scheduleTerms.map(term => term.jwTermCode), expected);
+    assert.deepEqual(calls, [['jwTerms', undefined]]);
+    if (!expected.includes('20231')) assert.equal(await f.learning.selectScheduleTerm('20231'), false);
+  }
+});
+
 test('temporary terms are repeatable, stay through ordinary refresh, and never change saved daily data', async () => {
   const f = fixture();
   assert.equal(await f.learning.login(credentials), true);
