@@ -224,6 +224,10 @@ function useLearningValue() {
     returnToCurrentSchedule();
     setDemoMode(mode);
   }
+  function canShareAttendanceCode() {
+    const { developerMode, attendanceCodeQuery } = learning.getSnapshot();
+    return !demo && developerMode && attendanceCodeQuery;
+  }
   const actions = demo ? {
     demo: true as const, submitNumber: null, submitQr: null, submitLocation: null, attendanceDismissed: readOnly,
     login: readOnly, logout: readOnly, selectAccount: readOnly,
@@ -240,7 +244,7 @@ function useLearningValue() {
   return { data, demoMode, setDemo, ...actions, reducedMotion, timetable, scheduleTimetable, timetableForTerm, week, selectWeek, currentScheduleWeek, scheduleDay, syncScheduleDay, todayDate: now, todos,
     loadScheduleTerms: demo ? readOnly : learning.loadScheduleTerms, selectScheduleTerm, returnToCurrentSchedule,
     schoolRemindersAvailable,
-    simulations: activeSimulations, startSimulation, endSimulation };
+    simulations: activeSimulations, startSimulation, endSimulation, canShareAttendanceCode };
 }
 export function LearningProvider({ children }: { children: ReactNode }) {
   return <Context.Provider value={useLearningValue()}>{children}</Context.Provider>;

@@ -4039,6 +4039,7 @@ test('developer mode is unlocked from About and persists globally after closing 
   assert.equal(row('开发者模式').props.trailing.props.value, true);
   assert.ok(row('调试设置'));
   const query = row('签到码共享');
+  assert.equal(query.props.description, '人人为我，我为人人');
   assert.equal(query.props.trailing.props.accessibilityLabel, '签到码共享');
   assert.equal(query.props.trailing.props.value, false);
   query.props.trailing.props.onValueChange(true); await tick(); app.render();
