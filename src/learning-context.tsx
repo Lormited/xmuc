@@ -87,6 +87,7 @@ function useLearningValue() {
   const learning = schoolLearning;
   const [demoMode, setDemoMode] = useState<DemoMode>(null);
   const demo = demoMode !== null;
+  const latestDemoMode = useRef(demoMode);
   const real = useSchoolData(demo);
   const data = useMemo(() => demoMode ? demoSnapshot(real, demoMode) : real, [demoMode, real]);
   const now = useMemo(() => data.homeRefreshAt ?? new Date(), [data.homeRefreshAt]);
@@ -205,8 +206,9 @@ function useLearningValue() {
     return learning.login(credentials);
   }
   function logout(ids?: number[]) {
-    const selectedId = learning.getSnapshot().account?.lntId;
-    if (!ids || selectedId === undefined || ids.includes(selectedId)) {
+    const { account, reminderCleanupFailed, metadataRestoreFailed } = learning.getSnapshot();
+    const retryCleanup = !ids && reminderCleanupFailed && !metadataRestoreFailed;
+    if (!retryCleanup && (!ids || account === null || ids.includes(account.lntId))) {
       setSyncFeedback(idleFeedback);
       clearHistoryResult();
       setSelectedWeek(null);
@@ -222,11 +224,12 @@ function useLearningValue() {
   const todos = useMemo(() => data.todos.map(item => todoView(item, now)), [data.todos, now]);
   function setDemo(mode: DemoMode) {
     returnToCurrentSchedule();
+    latestDemoMode.current = mode;
     setDemoMode(mode);
   }
   function canShareAttendanceCode() {
     const { developerMode, attendanceCodeQuery } = learning.getSnapshot();
-    return !demo && developerMode && attendanceCodeQuery;
+    return latestDemoMode.current === null && developerMode && attendanceCodeQuery;
   }
   const actions = demo ? {
     demo: true as const, submitNumber: null, submitQr: null, submitLocation: null, attendanceDismissed: readOnly,
@@ -235,7 +238,7 @@ function useLearningValue() {
     refresh: readOnly, refreshHistory: readOnly, refreshExams: readOnly,
     refreshing: false, syncResult: null, historyRefreshing: false, historySyncResult: null,
   } : {
-    demo: false as const, submitNumber: learning.submitNumber, submitQr: learning.submitQr, submitLocation: learning.submitLocation, attendanceDismissed: learning.attendanceDismissed,
+    demo: false as const, submitNumber: (id: string, code: string) => learning.submitNumber(id, code, () => latestDemoMode.current === null), submitQr: learning.submitQr, submitLocation: learning.submitLocation, attendanceDismissed: learning.attendanceDismissed,
     login, logout, selectAccount, changeSchoolReminders, changeExamReminders, setSettings,
     refresh: learning.refresh, refreshHistory, refreshExams: learning.refreshExams,
     refreshing: syncFeedback.refreshing, syncResult: data.message ? 'error' as const : syncFeedback.result,

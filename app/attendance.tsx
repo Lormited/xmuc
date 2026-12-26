@@ -4,7 +4,7 @@ import { useIsFocused, useLocalSearchParams, useNavigation } from 'expo-router';
 import * as LegacyLocation from 'expo-location';
 import { useLearning } from '@/learning-context';
 import { cleanCode, type AttendanceResult, type Method } from '@/learning-model';
-import { attendanceCodeQueryErrorText, queryAttendanceCodeTest, uploadAttendanceCodeTest } from '@/attendance-code';
+import { attendanceCodeQueryErrorText, queryAttendanceCodeTest } from '@/attendance-code';
 import type { AttendanceReceipt } from '@/attendance';
 import { Button, Icon, SchoolLoginNotice, Tap, c, goBack, s } from '@/ui';
 import { showSystemToast } from '@/system-toast';
@@ -87,15 +87,7 @@ export default function Attendance() {
   }
 
   const activityTitle = rollcall?.title ?? (rollcall && timetable.courseFor(rollcall.courseId)?.title) ?? '签到活动';
-  function finishSchoolReceipt(receipt: AttendanceReceipt, numberCode?: string) {
-    if (receipt.result === 'success' && rollcall?.method === 'number' && numberCode && canShareAttendanceCode()) {
-      void uploadAttendanceCodeTest({
-        code: numberCode,
-        id: rollcall.id,
-        courseName: activityTitle,
-        attendanceStartAt: rollcall.time || new Date().toISOString(),
-      }).catch(() => {});
-    }
+  function finishSchoolReceipt(receipt: AttendanceReceipt) {
     finish(receipt.result, receipt.message);
   }
 
@@ -218,7 +210,7 @@ export default function Attendance() {
     setPhase('submitting');
     void (method === 'qr'
       ? submitQr(rollcallId, input).then(finishSchoolReceipt)
-      : submitNumber(rollcallId, input).then(receipt => finishSchoolReceipt(receipt, input)));
+      : submitNumber(rollcallId, input).then(finishSchoolReceipt));
   }
   function enterCode(input: string) {
     if (busyRef.current || busy || querying || !eligible) return;

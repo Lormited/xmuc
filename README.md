@@ -47,33 +47,24 @@
 
 <table>
   <tr>
-    <td align="center" width="33%">
-      <img src="./.github/assets/screenshots/today-rounded.png" alt="今日" width="180">
-      <br><strong>今日</strong>
-    </td>
-    <td align="center" width="33%">
+    <td align="center" width="50%">
       <img src="./.github/assets/screenshots/schedule-rounded.png" alt="课表" width="180">
       <br><strong>课表</strong>
     </td>
-    <td align="center" width="33%">
-      <img src="./.github/assets/screenshots/numeric-attendance-rounded.png" alt="数字签到" width="180">
-      <br><strong>数字签到</strong>
-    </td>
-  </tr>
-  <tr>
-    <td align="center" width="33%">
+    <td align="center" width="50%">
       <img src="./.github/assets/screenshots/courses-rounded.png" alt="课程" width="180">
       <br><strong>课程</strong>
     </td>
-    <td align="center" width="33%">
+  </tr>
+  <tr>
+    <td align="center" width="50%">
       <img src="./.github/assets/screenshots/exams-rounded.png" alt="考试安排" width="180">
       <br><strong>考试安排</strong>
     </td>
-    <td align="center" width="33%">
+    <td align="center" width="50%">
       <img src="./.github/assets/screenshots/history-attendance-rounded.png" alt="历史签到" width="180">
       <br><strong>历史签到</strong>
     </td>
-
   </tr>
 </table>
 

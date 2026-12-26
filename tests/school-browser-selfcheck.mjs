@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { posix } from 'node:path';
@@ -22,6 +22,9 @@ import * as attendanceModule from '../src/attendance.ts';
 import * as locationModule from '../src/location-attendance.ts';
 import * as qrModule from '../src/qr.ts';
 import * as versionUpdates from '../src/version-updates.ts';
+
+// All school traffic uses the fixture transport; block external sharing in this suite.
+mock.method(globalThis, 'fetch', async () => { throw Error('Unexpected external fetch'); });
 
 const IDENTITY = 'https://c-identity.xmu.edu.cn/auth/realms/xmu/protocol/openid-connect';
 const JW_APP = 'https://jw.xmu.edu.cn/appShow?appId=4979568947762216';
@@ -5498,6 +5501,9 @@ test('temporary timetable sheet navigates to the selected term, retains its week
   const schedule = { jwTermCode: '20261', name: '当前学期', currentWeek: 8, weeks: academicWeeks.zcList.map(item => item.ZC),
     weekAt: morning, rows: [row], qqGroups: { '001-A': 'QQ:123456789' } };
   const f = await boundFixture(learningFixture({ schedule, scheduleAt: morning }));
+  const load = f.schoolDevice.load;
+  let cleanupFailed = true;
+  f.schoolDevice.load = async () => ({ ...await load(), reminderCleanupFailed: cleanupFailed });
   await f.learning.restore();
   const app = pages(f);
   app.todoClock.now = morning;
@@ -5511,7 +5517,8 @@ test('temporary timetable sheet navigates to the selected term, retains its week
     if (url.includes('queryXspkjg.do') && options.body === 'XNXQDM=20253') return response(url, { success: true, pkjgList: [
       { ...row, KCMC: '旧课程' + ++revision, JSXM: '历史教师', JASMC: '历史教室', ZCMC: '1-3周' },
       { ...row, WID: 'other', BJDM: 'other', KCMC: '旧冲突课', JSXM: '另一教师', JASMC: '另一教室', ZCMC: '1周' },
-      { ...row, WID: 'weekend', XQ: 7, KCMC: '旧课程' + revision, JSXM: '历史教师', JASMC: '周末教室', ZCMC: '2周' },
+      { ...row, WID: 'weekend', XQ: 7, KCMC: '旧课程' + revision, JSXM: '周末教师', JASMC: '周末教室', ZCMC: '2周' },
+      { ...row, WID: 'repeat', XQ: 3, KCMC: '旧课程' + revision, JSXM: '历史教师', JASMC: '另一历史教室', ZCMC: '3周' },
     ] });
   };
   let context = app.render();
@@ -5550,8 +5557,11 @@ test('temporary timetable sheet navigates to the selected term, retains its week
   const detailRoute = app.navigations.at(-1)[1];
   assert.equal(detailRoute.params.term, '20253');
   const detail = JSON.stringify(app.courseDetail(detailRoute.params.id, undefined, undefined, detailRoute.params.term));
-  assert.match(detail, /历史教师.*2025-2026学年 第3学期.*历史教室.*1-3周/);
-  assert.match(detail, /周末教室/);
+  assert.match(detail, /历史教师、周末教师.*2025-2026学年 第3学期.*历史教室.*1-3周/);
+  assert.match(detail, /周末教室.*另一历史教室|另一历史教室.*周末教室/);
+  const weekend = context.scheduleTimetable.sessionsForWeek(2).find(session => session.day === 6);
+  assert.equal(weekend.teacher, '周末教师');
+  assert.equal(context.scheduleTimetable.courseFor(weekend.courseId, weekend).teacher, '周末教师');
   assert.doesNotMatch(detail, /课程群号|当前教师/);
   const pager = () => app.find(app.schedulePage(), props => typeof props?.children === 'function');
   pager().props.onChange(2);
@@ -5564,6 +5574,15 @@ test('temporary timetable sheet navigates to the selected term, retains its week
   context = app.render();
   assert.equal(context.week, 2);
   assert.equal(context.data.temporarySchedule.jwTermCode, '20253');
+  assert.equal(pick('20253').props.accessibilityState.checked, true);
+  assert.equal(context.data.reminderCleanupFailed, true);
+  cleanupFailed = false;
+  assert.equal(await context.logout(), true);
+  context = app.render();
+  assert.equal(context.data.account.lntId, 42);
+  assert.equal(context.data.reminderCleanupFailed, false);
+  assert.equal(context.data.temporarySchedule.jwTermCode, '20253');
+  assert.equal(context.week, 2);
   assert.equal(pick('20253').props.accessibilityState.checked, true);
   pick('20253').props.onPress();
   await tick();
@@ -5585,4 +5604,35 @@ test('temporary timetable sheet navigates to the selected term, retains its week
   assert.equal(requests.filter(call => call.url.includes('kfdxnxqcx')).length, 1);
   assert.equal(requests.filter(call => call.url.includes('queryXspkjg.do') && call.options.body === 'XNXQDM=20253').length, 3);
   assert.ok(!requests.some(call => call.url.includes('acquireJxbxx')));
+});
+
+test('term sheet shows the official authentication error and missing session guidance on retry', async () => {
+  const f = await boundFixture(learningFixture());
+  await f.learning.restore();
+  const read = f.schoolDevice.read;
+  let error = { code: 'AUTH_FAILED', system: 'jw', officialMessage: '您提供的用户名或者密码有误' };
+  f.schoolDevice.read = async (action, ...args) => {
+    if (action === 'jwTerms' && error) throw error;
+    return read(action, ...args);
+  };
+  const app = pages(f);
+  app.render();
+  app.runStartupEffects();
+  await tick();
+  app.toasts.length = 0;
+  app.scheduleTerms();
+  app.runStartupEffects();
+  await tick();
+  const retry = () => app.find(app.scheduleTerms(), props => props?.label === '重试读取学期');
+  assert.equal(app.toasts.at(-1), '您提供的用户名或者密码有误');
+  error = { code: 'AUTH_REQUIRED', system: 'jw', missingSession: true };
+  retry().props.onPress();
+  await tick();
+  assert.equal(app.toasts.at(-1), '教务未登录，请重新添加同一账号');
+  error = null;
+  retry().props.onPress();
+  await tick();
+  app.render();
+  assert.equal(retry(), undefined);
+  assert.ok(app.find(app.scheduleTerms(), props => props?.label === model.academicTermLabel('20261')));
 });

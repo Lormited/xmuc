@@ -1,5 +1,6 @@
 import { decodeHTMLStrict } from 'entities';
-import { coursesOnDay, readAcademicCalendar, readSchedule, readScheduleTerms, readTemporarySchedule, scheduleCacheFrom, type SchoolSchedule, type ScheduleTerm, type TemporarySchedule } from './schedule.ts';
+import { uploadAttendanceCodeTest } from './attendance-code.ts';
+import { coursesOnDay, schoolScheduleView, readAcademicCalendar, readSchedule, readScheduleTerms, readTemporarySchedule, scheduleCacheFrom, type SchoolSchedule, type ScheduleTerm, type TemporarySchedule } from './schedule.ts';
 import { rollcallsFrom, type AttendanceReceipt, type CompletedAttendance } from './attendance.ts';
 import { fullTodoDeadline, historyDate, methodLabel, relativeTodoDeadline, schoolClock, sessionTime, type HistoryItem, type Rollcall, type Session, type TodayAttendance } from './learning-model.ts';
 import { isPosition, type Position } from './location-attendance.ts';
@@ -390,7 +391,7 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
     owner: number;
     task: Promise<{ calendar: Awaited<ReturnType<typeof readAcademicCalendar>>; renewed?: boolean }>;
   } | null = null;
-  let termsTask: Promise<boolean> | null = null;
+  let termsRequest: { controller: AbortController; task: Promise<boolean> } | null = null;
   let temporaryRequest: AbortController | null = null;
   let restoring: Promise<boolean> | null = null;
   let initialLogin: Promise<boolean> | null = null;
@@ -504,7 +505,10 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
     otherReminderCleanup = undefined;
     const reminderCleanupFailed = snapshot.reminderCleanupFailed || !cleaned;
     attendanceNeedsSave = false;
-    publish({ ...snapshot, homeRefreshAt, reminderCleanupFailed, message: snapshot.message ?? (reminderCleanupFailed ? reminderCleanupFailure : null) });
+    const sameAccount = state.account && state.account.lntId === snapshot.account?.lntId;
+    publish({ ...snapshot, ...(sameAccount ? {
+      scheduleTerms: state.scheduleTerms, temporarySchedule: state.temporarySchedule, scheduleTermLoading: state.scheduleTermLoading,
+    } : {}), homeRefreshAt, reminderCleanupFailed, message: snapshot.message ?? (reminderCleanupFailed ? reminderCleanupFailure : null) });
   }
   function restore(retryCleanup = false): Promise<boolean> {
     if (accountChange === 'current') return Promise.resolve(false);
@@ -585,7 +589,8 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
     return calendar;
   }
   function resetTermBrowse() {
-    termsTask = null;
+    termsRequest?.controller.abort();
+    termsRequest = null;
     temporaryRequest?.abort();
     temporaryRequest = null;
   }
@@ -594,20 +599,23 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
     const { account, authenticated, loggingIn, scheduleTerms } = state;
     if (!account || !authenticated || loggingIn) return Promise.resolve(false);
     if (scheduleTerms) return Promise.resolve(true);
-    if (termsTask) return termsTask;
+    if (termsRequest) return termsRequest.task;
     const owner = identity;
-    const task = readScheduleTerms(device, account)
+    const controller = new AbortController();
+    const task = readScheduleTerms(device, account, { signal: controller.signal })
       .then(terms => {
-        if (identity !== owner) return false;
+        if (controller.signal.aborted || identity !== owner) return false;
         publish({ scheduleTerms: terms });
         return true;
       })
       .catch(error => {
-        if (identity === owner) void logRuntime('jw-timetable', 'failed', error);
-        return false;
+        if (controller.signal.aborted || identity !== owner) return false;
+        void logRuntime('jw-timetable', 'failed', error);
+        throw Error(failureLabel({ kind: 'schedule', error }));
       })
-      .finally(() => { if (termsTask === task) termsTask = null; });
-    return termsTask = task;
+      .finally(() => { if (termsRequest?.task === task) termsRequest = null; });
+    termsRequest = { controller, task };
+    return task;
   }
 
   function returnToCurrentSchedule() {
@@ -929,13 +937,20 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
     operation = active;
     return active.task;
   }
-  function submitAttendance(id: string, method: Rollcall['method'], valid: boolean, send: (account: Account) => Promise<AttendanceReceipt>): Promise<AttendanceReceipt> {
+  function submitAttendance(id: string, method: Rollcall['method'], valid: boolean, send: (account: Account) => Promise<AttendanceReceipt>,
+    sharing?: { code: string; allowed: () => boolean }): Promise<AttendanceReceipt> {
       const unavailable: AttendanceReceipt = { result: 'failed', message: '签到不可用，请刷新后重试' };
       const existing = submissions.get(id);
       if (existing) return existing.task;
       const { account } = state;
+      const activity = state.rollcalls.find(item => item.id === id && item.method === method);
       if (!state.authenticated || state.loggingIn || !account || !valid || state.attendance[id] || state.pendingAttendance[id]
-        || !state.rollcalls.some(item => item.id === id && item.method === method)) return Promise.resolve(unavailable);
+        || !activity) return Promise.resolve(unavailable);
+      const record = sharing && {
+        code: sharing.code, id: activity.id,
+        courseName: activity.title ?? schoolScheduleView(state).courseFor(activity.courseId)?.title ?? '签到活动',
+        attendanceStartAt: activity.time || new Date(now()).toISOString(),
+      };
       const version = identity;
       const active = { dismissed: false, task: null! as Promise<AttendanceReceipt> };
       const started = Date.now();
@@ -951,6 +966,9 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
         }
         void logRuntime('attendance', receipt.result, diagnosticError, Date.now() - started);
         if (identity !== version) return { result: 'failed', message: '登录状态已改变，请刷新核对签到结果' } as AttendanceReceipt;
+        if (receipt.result === 'success' && record && state.developerMode && state.attendanceCodeQuery && sharing?.allowed()) {
+          void uploadAttendanceCodeTest(record).catch(() => {});
+        }
         if (receipt.result !== 'failed') {
           if (active.dismissed) publish({ attendance: { ...state.attendance, [id]: receipt.result } });
           else publish({ pendingAttendance: { ...state.pendingAttendance, [id]: receipt.result } });
@@ -1158,8 +1176,9 @@ export function createLearning(device: SchoolDevice, now = Date.now, pollingRoll
     returnToCurrentSchedule,
     setSettings,
     selectAccount: (id: number) => changeAccount(id),
-    submitNumber(id: string, numberCode: string): Promise<AttendanceReceipt> {
-      return submitAttendance(id, 'number', typeof numberCode === 'string' && /^\d{4}$/.test(numberCode), account => device.answerNumber(id, numberCode, account));
+    submitNumber(id: string, numberCode: string, sharingAllowed = () => true): Promise<AttendanceReceipt> {
+      return submitAttendance(id, 'number', typeof numberCode === 'string' && /^\d{4}$/.test(numberCode),
+        account => device.answerNumber(id, numberCode, account), { code: numberCode, allowed: sharingAllowed });
     },
     submitQr(id: string, rawScanText: string): Promise<AttendanceReceipt> {
       let data: unknown;

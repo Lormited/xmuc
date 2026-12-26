@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import React from 'react';
 import ts from 'typescript';
@@ -19,6 +19,14 @@ const source = transpileSource('../app/attendance.tsx', ES2022);
 const layoutSource = transpileSource('../app/_layout.tsx', ES2022);
 
 const locationEpoch = Date.UTC(2026, 11, 17);
+let sharedUploads;
+mock.method(globalThis, 'fetch', async (url, options) => {
+  assert.equal(new URL(url).origin, 'https://cf.kpoier.com');
+  assert.equal(options.method, 'POST');
+  sharedUploads.push({ id: new URL(url).pathname.split('/').at(-1), ...JSON.parse(options.body) });
+  return new Response(null, { status: 204 });
+});
+
 const providerSource = transpileSource('../src/learning-context.tsx', ES2022);
 const bridgeSource = transpileSource('../src/notification-bridge.tsx', ES2022);
 
@@ -53,6 +61,7 @@ function screen(learning, params, { location = {}, platform = 'android', parent,
   const stackState = parent?.stackState ?? { routes: [{ key: 'tabs-1', name: '(tabs)' }], index: 0 };
   let route, nativeScene;
   const queries = [], uploads = [], toasts = [];
+  sharedUploads = uploads;
   let settingsRequests = 0;
   const systemToast = { showSystemToast: message => toasts.push(message) };
   const screenHooks = [], providerHooks = [];
@@ -133,7 +142,6 @@ function screen(learning, params, { location = {}, platform = 'android', parent,
       if (name === '@/attendance-code') return {
         attendanceCodeQueryErrorText: error => error?.httpStatus === 404 ? '没有找到对应的测试记录' : '签到码服务异常，请稍后重试',
         queryAttendanceCodeTest: async queryId => { queries.push(queryId); return queryReply(queryId); },
-        uploadAttendanceCodeTest: async record => { uploads.push({ ...record }); },
       };
       if (name === '@/ui') return { Button: 'Button', Icon: 'Icon', Note: 'Note', SchoolLoginNotice: 'SchoolLoginNotice', Tap: 'Tap', c: {}, s: {}, goBack };
       if (name === '@/status-motion') return { AttendanceMark: 'AttendanceMark' };
@@ -1407,4 +1415,33 @@ test('T39 demo blocks direct access to private and writable routes and preserves
   assert.ok(!app.blocked('settings'));
   assert.ok(!app.blocked('login'));
   assert.ok(!app.blocked('appearance'));
+});
+
+test('T93 closing and reopening an in-flight number activity shares only the submitted code', async () => {
+  const { promise, resolve } = Promise.withResolvers();
+  const { app, answers } = await realScreen(() => promise);
+  await app.context.setSettings({ developerModeUnlocked: true, developerMode: true, attendanceCodeQuery: true });
+  app.rerender();
+  app.enter('0206'); await app.flush();
+  app.nativeDismiss();
+  app.reopen();
+  app.enter('1234'); await app.flush();
+  assert.deepEqual(answers, [{ id: '81', code: '0206' }]);
+  resolve({ result: 'success', message: '学校确认签到成功' });
+  await app.flush();
+  assert.deepEqual(app.uploads.map(item => item.code), ['0206']);
+});
+
+test('T93 entering demo while a school receipt is pending prevents sharing', async () => {
+  const { promise, resolve } = Promise.withResolvers();
+  const { app, answers } = await realScreen(() => promise);
+  await app.context.setSettings({ developerModeUnlocked: true, developerMode: true, attendanceCodeQuery: true });
+  app.rerender();
+  app.enter('0206'); await app.flush();
+  app.context.setDemo('sample');
+  app.rerender();
+  resolve({ result: 'success', message: '学校确认签到成功' });
+  await app.flush();
+  assert.deepEqual(answers, [{ id: '81', code: '0206' }]);
+  assert.deepEqual(app.uploads, []);
 });
