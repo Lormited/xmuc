@@ -56,8 +56,8 @@
       <br><strong>课表</strong>
     </td>
     <td align="center" width="33%">
-      <img src="./.github/assets/screenshots/numeric-attendance-rounded.png" alt="数字签到" width="180">
-      <br><strong>数字签到</strong>
+      <img src="./.github/assets/screenshots/profile-rounded.png" alt="我的" width="180">
+      <br><strong>我的</strong>
     </td>
   </tr>
   <tr>
