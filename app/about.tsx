@@ -17,7 +17,7 @@ export default function About() {
     else if (await setDeveloperMode(true)) showSystemToast('开发者模式已开启');
   }
   return <DetailScreen title="关于">
-    <View style={{ gap: 6, alignItems: 'center' }}>
+    <View style={{ gap: 14, alignItems: 'center' }}>
       <AppIcon size={88} />
       <Text style={[s.title, { textAlign: 'center' }]}>厦课</Text>
     </View>

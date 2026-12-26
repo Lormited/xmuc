@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./assets/icon-mark.png" alt="厦课图标" width="100">
+<img src="./assets/readme/logo.png" alt="厦课图标" width="100">
 
 # 厦课
 
@@ -48,29 +48,29 @@
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="./.github/assets/screenshots/today-rounded.png" alt="今日" width="180">
+      <img src="./assets/readme/screenshots/today-rounded.png" alt="今日" width="180">
       <br><strong>今日</strong>
     </td>
     <td align="center" width="33%">
-      <img src="./.github/assets/screenshots/schedule-rounded.png" alt="课表" width="180">
+      <img src="./assets/readme/screenshots/schedule-rounded.png" alt="课表" width="180">
       <br><strong>课表</strong>
     </td>
     <td align="center" width="33%">
-      <img src="./.github/assets/screenshots/profile-rounded.png" alt="我的" width="180">
+      <img src="./assets/readme/screenshots/profile-rounded.png" alt="我的" width="180">
       <br><strong>我的</strong>
     </td>
   </tr>
   <tr>
     <td align="center" width="33%">
-      <img src="./.github/assets/screenshots/courses-rounded.png" alt="课程" width="180">
+      <img src="./assets/readme/screenshots/courses-rounded.png" alt="课程" width="180">
       <br><strong>课程</strong>
     </td>
     <td align="center" width="33%">
-      <img src="./.github/assets/screenshots/exams-rounded.png" alt="考试安排" width="180">
+      <img src="./assets/readme/screenshots/exams-rounded.png" alt="考试安排" width="180">
       <br><strong>考试安排</strong>
     </td>
     <td align="center" width="33%">
-      <img src="./.github/assets/screenshots/history-attendance-rounded.png" alt="历史签到" width="180">
+      <img src="./assets/readme/screenshots/history-attendance-rounded.png" alt="历史签到" width="180">
       <br><strong>历史签到</strong>
     </td>
   </tr>
@@ -99,8 +99,6 @@ xmuc/
 
 感谢 [虾大助手](https://github.com/democard/xmu_assistant) 和 [厦大课表](https://github.com/ArrogHie/XMUTimeTabel)
 对厦课开发上的帮助
-
-感谢 Lizii 设计的早期 App 图标
 
 本项目采用 [Apache-2.0](/LICENSE) 许可。
 
