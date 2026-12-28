@@ -3,11 +3,13 @@ name: Android APK
 on:
   push:
     branches:
-      - dev
+      - '**'
+      - '!main'
     paths:
       - 'src/**'
       - 'app/**'
       - 'modules/**'
+      - 'assets/icon-*.png'
       - 'app.config.ts'
       - 'package.json'
       - 'tsconfig.json'

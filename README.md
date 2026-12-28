@@ -48,29 +48,29 @@
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="./assets/readme/screenshots/today-rounded.png" alt="今日" width="180">
+      <img src="./assets/readme/today-rounded.png" alt="今日" width="180">
       <br><strong>今日</strong>
     </td>
     <td align="center" width="33%">
-      <img src="./assets/readme/screenshots/schedule-rounded.png" alt="课表" width="180">
+      <img src="./assets/readme/schedule-rounded.png" alt="课表" width="180">
       <br><strong>课表</strong>
     </td>
     <td align="center" width="33%">
-      <img src="./assets/readme/screenshots/profile-rounded.png" alt="我的" width="180">
+      <img src="./assets/readme/profile-rounded.png" alt="我的" width="180">
       <br><strong>我的</strong>
     </td>
   </tr>
   <tr>
     <td align="center" width="33%">
-      <img src="./assets/readme/screenshots/courses-rounded.png" alt="课程" width="180">
+      <img src="./assets/readme/courses-rounded.png" alt="课程" width="180">
       <br><strong>课程</strong>
     </td>
     <td align="center" width="33%">
-      <img src="./assets/readme/screenshots/exams-rounded.png" alt="考试安排" width="180">
+      <img src="./assets/readme/exams-rounded.png" alt="考试安排" width="180">
       <br><strong>考试安排</strong>
     </td>
     <td align="center" width="33%">
-      <img src="./assets/readme/screenshots/history-attendance-rounded.png" alt="历史签到" width="180">
+      <img src="./assets/readme/history-attendance-rounded.png" alt="历史签到" width="180">
       <br><strong>历史签到</strong>
     </td>
   </tr>
