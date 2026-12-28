@@ -1,10 +1,10 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { FlatList, Platform, View } from 'react-native';
+import { FlatList, View } from 'react-native';
 import Animated, { useAnimatedReaction, useAnimatedScrollHandler, useSharedValue } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import { pageAtOffset } from './demo-data';
+import { pageAtOffset } from './gestures';
 import { PageScroll } from './page-scroll';
-import { useDemo } from './demo-context';
+import { useLearning } from './learning-context';
 
 export function SwipePages({ index, min = 0, max, onChange, children }: {
   index: number; min?: number; max: number; onChange: (index: number) => void; children: (index: number) => ReactNode;
@@ -15,7 +15,7 @@ export function SwipePages({ index, min = 0, max, onChange, children }: {
   const reported = useRef(index);
   const previousWidth = useRef(0);
   const callback = useRef(onChange);
-  const { reducedMotion } = useDemo();
+  const { reducedMotion } = useLearning();
   const current = useSharedValue(index);
   const announced = useSharedValue(index);
   const origin = useSharedValue(index);
@@ -56,7 +56,6 @@ export function SwipePages({ index, min = 0, max, onChange, children }: {
       if (width > 0) list.current?.scrollToOffset({ offset: (index - min) * width, animated });
     }
     previousWidth.current = width;
-    if (Platform.OS === 'web' && document.activeElement instanceof HTMLElement && document.activeElement.closest('[aria-hidden="true"]')) document.activeElement.blur();
   }, [index, min, width, reducedMotion, announced, current, origin, target]);
   return <View style={{ flex: 1 }} onLayout={event => {
     const next = event.nativeEvent.layout;

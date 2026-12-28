@@ -1,0 +1,23 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules'
+version = '0.1.0'
+
+android {
+  namespace 'expo.modules.schoolreminderjob'
+}
+
+dependencies {
+  implementation 'com.facebook.react:react-android'
+  implementation 'androidx.core:core:1.17.0'
+  def notifications = findProject(':expo-notifications')
+  if (notifications != null) {
+    implementation notifications
+  } else {
+    def manifest = new groovy.json.JsonSlurper().parse(file('../../../node_modules/expo-notifications/package.json'))
+    implementation "host.exp.exponent:expo.modules.notifications:${manifest.version}"
+  }
+}

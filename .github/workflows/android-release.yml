@@ -1,0 +1,130 @@
+name: Android Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_notes:
+        description: 中文更新说明
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-formal-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    uses: ./.github/workflows/android-apk.yml
+    with:
+      variant: release
+
+  sign:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment: android-release
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - uses: actions/download-artifact@v5
+        with:
+          name: xmuc-android-release-base
+          path: unsigned
+
+      - name: Apply formal Android signature
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          : "${KEYSTORE_BASE64:?}" "${KEYSTORE_PASSWORD:?}" "${KEY_ALIAS:?}" "${KEY_PASSWORD:?}"
+          [[ "$CERT_SHA256" =~ ^[[:xdigit:]]{64}$ ]]
+          version=$(node -p "require('./package.json').version")
+          input=unsigned/xmuc-v${version}-android.apk
+          output=xmuc-v${version}-android.apk
+          test -f "$input"
+          umask 077
+          keystore=$(mktemp)
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          apksigner="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          "$apksigner" sign --ks "$keystore" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$output" "$input"
+          certificate=$("$apksigner" verify --print-certs "$output" | sed -n 's/^V[0-9.]* Signer: certificate SHA-256 digest: //p')
+          test "${certificate,,}" = "${CERT_SHA256,,}" || {
+            echo "Signer certificate SHA-256 does not match ANDROID_CERT_SHA256" >&2
+            exit 1
+          }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: xmuc-android-release
+          path: xmuc-v*-android.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: sign
+    runs-on: ubuntu-24.04
+    environment: android-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - uses: android-actions/setup-android@v4
+      - uses: actions/download-artifact@v5
+        with:
+          name: xmuc-android-release
+          path: unsigned
+
+      - name: Validate release version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          XMUC_VARIANT: release
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --slurp | node --experimental-strip-types .github/validate-release.mjs
+
+      - name: Validate release APK
+        env:
+          ANDROID_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          apk=unsigned/xmuc-v${version}-android.apk
+          test -f "$apk"
+          test "$(find unsigned -maxdepth 1 -type f | wc -l)" = 1
+          test "$(apkanalyzer manifest application-id "$apk")" = lormited.xmuc
+          test "$(apkanalyzer manifest version-name "$apk")" = "$version"
+          test "$(apkanalyzer manifest version-code "$apk")" = "$RELEASE_VERSION_CODE"
+          apksigner="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          certificate=$("$apksigner" verify --print-certs "$apk" | sed -n 's/^V[0-9.]* Signer: certificate SHA-256 digest: //p')
+          test "${certificate,,}" = "${ANDROID_CERT_SHA256,,}" || {
+            echo "Signer certificate SHA-256 does not match ANDROID_CERT_SHA256" >&2
+            exit 1
+          }
+
+      - name: Publish formal Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: |
+          existing=$(git ls-remote --tags origin "refs/tags/$RELEASE_TAG")
+          test -z "$existing"
+          version=$(node -p "require('./package.json').version")
+          apk=unsigned/xmuc-v${version}-android.apk
+          gh release create "$RELEASE_TAG" "$apk" --target "$GITHUB_SHA" --title "$RELEASE_TAG" --notes "$RELEASE_NOTES" --latest

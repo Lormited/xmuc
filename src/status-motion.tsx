@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 import Animated, { Easing, cancelAnimation, useAnimatedProps, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
-import { useDemo } from './demo-context';
+import { useLearning } from './learning-context';
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 const AnimatedPath = Animated.createAnimatedComponent(Path);
@@ -11,7 +11,7 @@ const CHECK_LENGTH = CHECK_SHORT + Math.hypot(13, 18);
 const CIRCUMFERENCE = 2 * Math.PI * 32;
 
 export function DrawnCheck({ active, size = 24, color = '#648b73', delay = 0 }: { active: boolean; size?: number; color?: string; delay?: number }) {
-  const { reducedMotion } = useDemo();
+  const { reducedMotion } = useLearning();
   const progress = useSharedValue(active && reducedMotion ? 1 : 0);
   useEffect(() => {
     cancelAnimation(progress);
@@ -30,7 +30,7 @@ export function DrawnCheck({ active, size = 24, color = '#648b73', delay = 0 }: 
 }
 
 export function AttendanceMark({ success }: { success: boolean }) {
-  const { reducedMotion } = useDemo();
+  const { reducedMotion } = useLearning();
   const angle = useSharedValue(0);
   const progress = useSharedValue(success && reducedMotion ? 1 : 0.8);
   useEffect(() => {

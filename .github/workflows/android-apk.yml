@@ -2,14 +2,32 @@ name: Android APK
 
 on:
   push:
-    branches: [main]
-  workflow_dispatch:
+    branches:
+      - '**'
+      - '!main'
+    paths:
+      - 'src/**'
+      - 'app/**'
+      - 'modules/**'
+      - 'assets/icon-*.png'
+      - 'app.config.ts'
+      - 'package.json'
+      - 'tsconfig.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/android-apk.yml'
+  workflow_call:
+    inputs:
+      variant:
+        description: Android build variant
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  group: android-apk-${{ github.ref }}
+  group: android-apk-${{ github.ref }}-${{ github.workflow }}
   cancel-in-progress: true
 
 jobs:
@@ -19,6 +37,8 @@ jobs:
     env:
       CI: '1'
       EXPO_NO_TELEMETRY: '1'
+      PNPM_CONFIG_NODE_LINKER: hoisted
+      XMUC_VARIANT: ${{ inputs.variant || 'dev' }}
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v4
@@ -35,6 +55,9 @@ jobs:
       - uses: android-actions/setup-android@v4
       - uses: gradle/actions/setup-gradle@v5
 
+      - name: Validate build variant
+        run: test "$XMUC_VARIANT" = dev || test "$XMUC_VARIANT" = release
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
 
@@ -46,7 +69,6 @@ jobs:
         env:
           NODE_ENV: production
 
-      # Use the Expo template test keystore for this sideload build.
       - name: Build standalone arm64-v8a APK
         working-directory: android
         run: |
@@ -72,14 +94,32 @@ jobs:
           PY
           apk=android/app/build/outputs/apk/release/app-release.apk
           test "$(apkanalyzer manifest debuggable "$apk")" = false
-          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          apksigner="$ANDROID_HOME/build-tools/37.0.0/apksigner"
           "$apksigner" verify "$apk"
-          cp "$apk" xmuc-v1.apk
+
+          version=$(node -p "require('./package.json').version")
+          if [ "$XMUC_VARIANT" = release ]; then
+            expected_package=lormited.xmuc
+          else
+            expected_package=lormited.xmuc.dev
+          fi
+          test "$(apkanalyzer manifest application-id "$apk")" = "$expected_package"
+          test "$(apkanalyzer manifest version-name "$apk")" = "$version"
+
+      - name: Name default-signed APK
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "$XMUC_VARIANT" = release ]; then
+            output=xmuc-v${version}-android.apk
+          else
+            output=xmuc-v${version}-android-dev.apk
+          fi
+          cp android/app/build/outputs/apk/release/app-release.apk "$output"
 
       - name: Upload APK
         uses: actions/upload-artifact@v7
         with:
-          name: xmuc-v1
-          path: xmuc-v1.apk
+          name: xmuc-android-${{ inputs.variant == 'release' && 'release-base' || 'dev' }}
+          path: xmuc-v*-android*.apk
           if-no-files-found: error
           retention-days: 14
